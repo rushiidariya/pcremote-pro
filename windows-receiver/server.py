@@ -1,0 +1,537 @@
+"""
+R Control v3.0 - FastAPI + WebSocket Backend Server
+Serves:
+- Desktop Liquid Glass GUI at /desktop
+- Start Menu Companion Flyout at /flyout
+- iPhone PWA at /
+- Full REST + WebSocket API for PC Remote, Settings, Devices, Photos, Notifications, Calls/Messages/Apps, and AirPlay bridge
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import socket
+import sys
+import time
+from pathlib import Path
+from typing import Any, Dict, List
+
+from fastapi import (
+    Body,
+    FastAPI,
+    File,
+    HTTPException,
+    Query,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from config import load_config, regenerate_pin, save_config, setup_logger
+from discovery import DiscoveryBroadcaster
+from input_controller import InputController
+from screen_stream import ScreenStreamer
+from system_control import SystemController
+from windows_integration import (
+    create_desktop_shortcut,
+    create_start_menu_shortcut,
+    launch_airplay_server,
+    open_folder,
+    open_windows_settings,
+    set_autostart,
+)
+
+logger = setup_logger()
+CONFIG = load_config()
+
+
+def resource_path(relative: str) -> Path:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / relative
+
+
+STATIC_DIR = resource_path("static")
+ICON_PATH = resource_path("r_control.ico")
+
+app = FastAPI(title="R Control v3.0", version="3.0.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+inputs = InputController()
+screen = ScreenStreamer()
+sysctrl = SystemController()
+
+discovery = DiscoveryBroadcaster(
+    lambda: {
+        "service": "r-control",
+        "device_id": CONFIG.get("device_id", ""),
+        "device_id": CONFIG.get("device_id", ""),
+        "hostname": socket.gethostname(),
+        "ip": get_local_ip(),
+        "port": int(CONFIG["port"]),
+        "version": "3.3.0",
+    }
+)
+discovery.start()
+
+# In-memory live notifications & activity feed
+NOTIFICATIONS: List[Dict[str, Any]] = [
+    {
+        "id": "welcome-1",
+        "app": "R Control",
+        "title": "R Control v3.0 Ready",
+        "body": "Connect your iPhone via QR code or AirPlay to sync photos, controls, and screen.",
+        "time": "Just now",
+        "unread": True,
+    }
+]
+MESSAGES_LOG: List[Dict[str, Any]] = []
+CALLS_LOG: List[Dict[str, Any]] = []
+CONNECTED_CLIENTS: int = 0
+
+
+def get_local_ip() -> str:
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.connect(("8.8.8.8", 80))
+        ip = sock.getsockname()[0]
+        sock.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+def current_pin() -> str:
+    return str(CONFIG["pin"])
+
+
+def share_dir() -> Path:
+    p = Path(CONFIG["share_dir"])
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def verify_pin(pin: str) -> None:
+    if pin != current_pin():
+        raise HTTPException(status_code=401, detail="Invalid PIN")
+
+
+# ---------- UI ROUTES ----------
+
+@app.get("/", response_class=HTMLResponse)
+async def serve_pwa() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/desktop", response_class=HTMLResponse)
+async def serve_desktop_gui() -> FileResponse:
+    return FileResponse(STATIC_DIR / "desktop" / "desktop.html")
+
+
+@app.get("/flyout", response_class=HTMLResponse)
+async def serve_flyout() -> FileResponse:
+    return FileResponse(STATIC_DIR / "desktop" / "flyout.html")
+
+
+# ---------- LOCAL DESKTOP API ----------
+
+@app.get("/api/desktop/bootstrap")
+async def desktop_bootstrap() -> Dict[str, Any]:
+    ip = get_local_ip()
+    port = CONFIG["port"]
+    return {
+        "app_name": CONFIG["app_name"],
+        "version": CONFIG["version"],
+        "url": f"http://{ip}:{port}",
+        "pin": current_pin(),
+        "hostname": socket.gethostname(),
+        "monitor_count": screen.monitor_count(),
+        "gamepad_available": inputs.gamepad_available,
+        "connected_clients": CONNECTED_CLIENTS,
+        "first_run_completed": CONFIG.get("first_run_completed", False),
+        "airplay_exe_path": CONFIG.get("airplay_exe_path", ""),
+        "share_dir": str(share_dir()),
+        "photos_dir": CONFIG.get("photos_dir", str(Path.home() / "Pictures")),
+        "active_device_id": CONFIG.get("active_device_id", ""),
+        "devices": CONFIG.get("devices", []),
+        "state": CONFIG.get("state", {}),
+        "settings": CONFIG.get("settings", {}),
+        "notifications": NOTIFICATIONS,
+        "messages": MESSAGES_LOG,
+        "calls": CALLS_LOG,
+    }
+
+
+@app.post("/api/desktop/first-run")
+async def finish_first_run(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    results = []
+    if payload.get("create_desktop_shortcut"):
+        ok, msg = create_desktop_shortcut(ICON_PATH)
+        results.append(msg)
+    if payload.get("show_in_start"):
+        ok, msg = create_start_menu_shortcut(ICON_PATH)
+        results.append(msg)
+        CONFIG["settings"]["start_menu"]["enabled"] = True
+    if payload.get("enable_startup", True):
+        ok, msg = set_autostart(True)
+        results.append(msg)
+        CONFIG["settings"]["general"]["start_on_signin"] = True
+    CONFIG["first_run_completed"] = True
+    save_config(CONFIG)
+    return {"ok": True, "results": results}
+
+
+@app.post("/api/desktop/settings")
+async def update_settings(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    if "settings" in payload and isinstance(payload["settings"], dict):
+        CONFIG["settings"] = payload["settings"]
+        start_on = CONFIG["settings"].get("general", {}).get("start_on_signin", True)
+        set_autostart(bool(start_on))
+    if "state" in payload and isinstance(payload["state"], dict):
+        CONFIG["state"].update(payload["state"])
+    if "airplay_exe_path" in payload:
+        CONFIG["airplay_exe_path"] = str(payload["airplay_exe_path"])
+    if "photos_dir" in payload:
+        CONFIG["photos_dir"] = str(payload["photos_dir"])
+    save_config(CONFIG)
+    return {"ok": True, "settings": CONFIG["settings"], "state": CONFIG["state"]}
+
+
+@app.post("/api/desktop/pin/regenerate")
+async def api_regen_pin() -> Dict[str, Any]:
+    new_pin = regenerate_pin(CONFIG)
+    return {"ok": True, "pin": new_pin}
+
+
+@app.post("/api/desktop/devices/add")
+async def add_device(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    name = str(payload.get("name", "")).strip() or "New Mobile Device"
+    plat = str(payload.get("platform", "iOS")).strip()
+    dev_id = f"dev-{int(time.time() * 1000)}"
+    dev = {"id": dev_id, "name": name, "platform": plat, "battery": 100, "connected": False}
+    CONFIG.setdefault("devices", []).append(dev)
+    CONFIG["active_device_id"] = dev_id
+    save_config(CONFIG)
+    return {"ok": True, "devices": CONFIG["devices"], "active_device_id": dev_id}
+
+
+@app.post("/api/desktop/devices/select")
+async def select_device(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    dev_id = str(payload.get("id", ""))
+    CONFIG["active_device_id"] = dev_id
+    save_config(CONFIG)
+    return {"ok": True, "active_device_id": dev_id}
+
+
+@app.post("/api/desktop/devices/remove")
+async def remove_device(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    dev_id = str(payload.get("id", ""))
+    CONFIG["devices"] = [d for d in CONFIG.get("devices", []) if d["id"] != dev_id]
+    if CONFIG.get("active_device_id") == dev_id:
+        CONFIG["active_device_id"] = CONFIG["devices"][0]["id"] if CONFIG["devices"] else ""
+    save_config(CONFIG)
+    return {"ok": True, "devices": CONFIG["devices"], "active_device_id": CONFIG["active_device_id"]}
+
+
+@app.post("/api/desktop/notifications/clear")
+async def clear_notifications() -> Dict[str, Any]:
+    NOTIFICATIONS.clear()
+    return {"ok": True}
+
+
+@app.post("/api/desktop/notifications/mute-24h")
+async def mute_notifications_24h() -> Dict[str, Any]:
+    CONFIG["state"]["notifications_muted_until"] = int(time.time()) + 86400
+    save_config(CONFIG)
+    return {"ok": True, "muted_until": CONFIG["state"]["notifications_muted_until"]}
+
+
+@app.post("/api/desktop/windows-settings/{section}")
+async def api_open_win_settings(section: str) -> Dict[str, Any]:
+    ok, msg = open_windows_settings(section)
+    return {"ok": ok, "message": msg}
+
+
+@app.post("/api/desktop/open-folder")
+async def api_open_share_folder() -> Dict[str, Any]:
+    open_folder(share_dir())
+    return {"ok": True}
+
+
+@app.post("/api/desktop/airplay/launch")
+async def api_launch_airplay(payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
+    path = str(payload.get("exe_path") or CONFIG.get("airplay_exe_path") or "").strip()
+    if path:
+        CONFIG["airplay_exe_path"] = path
+        save_config(CONFIG)
+    ok, msg = launch_airplay_server(path)
+    return {"ok": ok, "message": msg}
+
+
+@app.get("/api/desktop/photos")
+async def list_photos() -> Dict[str, Any]:
+    exts = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
+    roots = [share_dir(), Path(CONFIG.get("photos_dir", str(Path.home() / "Pictures")))]
+    found: List[Dict[str, Any]] = []
+    seen = set()
+    for folder in roots:
+        if not folder.exists():
+            continue
+        for entry in sorted(folder.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+            if entry.is_file() and entry.suffix.lower() in exts and str(entry) not in seen:
+                seen.add(str(entry))
+                found.append(
+                    {
+                        "name": entry.name,
+                        "path": str(entry),
+                        "size": entry.stat().st_size,
+                        "source": folder.name,
+                    }
+                )
+            if len(found) >= 60:
+                break
+    return {"photos": found}
+
+
+@app.get("/api/desktop/photo-file")
+async def get_photo_file(path: str = Query(...)) -> FileResponse:
+    p = Path(path)
+    if not p.exists() or not p.is_file():
+        raise HTTPException(status_code=404, detail="Photo not found")
+    return FileResponse(p)
+
+
+@app.post("/api/desktop/photo-delete")
+async def delete_photo_file(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    if not CONFIG["settings"]["features"]["photos"].get("allow_delete", False):
+        raise HTTPException(status_code=403, detail="Enable 'Allow R Control to delete photos' in Features settings first.")
+    p = Path(str(payload.get("path", "")))
+    if p.exists() and p.is_file():
+        p.unlink()
+        return {"ok": True}
+    raise HTTPException(status_code=404, detail="Photo not found")
+
+
+@app.post("/api/desktop/messages/send")
+async def send_message_record(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    msg = {
+        "id": f"msg-{int(time.time() * 1000)}",
+        "to": str(payload.get("to", "iPhone")),
+        "text": str(payload.get("text", "")),
+        "time": time.strftime("%H:%M"),
+        "direction": "out",
+    }
+    MESSAGES_LOG.append(msg)
+    return {"ok": True, "message": msg}
+
+
+@app.post("/api/desktop/calls/dial")
+async def dial_call_record(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    number = str(payload.get("number", "")).strip()
+    entry = {
+        "id": f"call-{int(time.time() * 1000)}",
+        "number": number,
+        "time": time.strftime("%H:%M"),
+        "status": "Dialed (via Phone Link / Bluetooth HFP)",
+    }
+    CALLS_LOG.insert(0, entry)
+    return {"ok": True, "call": entry}
+
+
+# ---------- MOBILE / IPHONE API ----------
+
+@app.get("/api/info")
+async def server_info() -> Dict[str, Any]:
+    return {
+        "device_id": CONFIG.get("device_id", ""),
+        "name": socket.gethostname(),
+        "app": "R Control",
+        "version": "3.0.0",
+        "gamepad_available": inputs.gamepad_available,
+        "screen_available": screen.available,
+        "monitor_count": screen.monitor_count(),
+    }
+
+
+@app.get("/api/auth")
+async def auth_check(pin: str = Query(...)) -> Dict[str, Any]:
+    verify_pin(pin)
+    return {
+        "ok": True,
+        "version": "3.0.0",
+        "hostname": socket.gethostname(),
+        "gamepad_available": inputs.gamepad_available,
+        "screen_available": screen.available,
+        "monitor_count": screen.monitor_count(),
+    }
+
+
+@app.get("/api/system")
+async def get_system_stats(pin: str = Query(...)) -> Dict[str, Any]:
+    verify_pin(pin)
+    return sysctrl.get_stats()
+
+
+@app.post("/api/airplay/start")
+async def mobile_start_airplay(pin: str = Query(...)) -> Dict[str, Any]:
+    verify_pin(pin)
+    ok, msg = launch_airplay_server(CONFIG.get("airplay_exe_path", ""))
+    return {"ok": ok, "message": msg}
+
+
+@app.post("/api/power/{action}")
+async def run_power_action(action: str, pin: str = Query(...)) -> Dict[str, Any]:
+    verify_pin(pin)
+    ok, message = sysctrl.power_action(action)
+    if not ok:
+        raise HTTPException(status_code=400, detail=message)
+    return {"ok": True, "message": message}
+
+
+@app.get("/api/files")
+async def list_files(pin: str = Query(...)) -> Dict[str, Any]:
+    verify_pin(pin)
+    root = share_dir()
+    items = []
+    for entry in sorted(root.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        if entry.is_file():
+            stat = entry.stat()
+            items.append({"name": entry.name, "size": stat.st_size, "modified": int(stat.st_mtime)})
+    return {"directory": str(root), "files": items}
+
+
+@app.post("/api/files/upload")
+async def upload_file(pin: str = Query(...), file: UploadFile = File(...)) -> JSONResponse:
+    verify_pin(pin)
+    safe_name = Path(file.filename or "upload.bin").name
+    dest = share_dir() / safe_name
+    content = await file.read()
+    dest.write_bytes(content)
+    NOTIFICATIONS.insert(
+        0,
+        {
+            "id": f"notif-{int(time.time() * 1000)}",
+            "app": "Files",
+            "title": "File Received from iPhone",
+            "body": f"{safe_name} ({len(content) // 1024} KB)",
+            "time": time.strftime("%H:%M"),
+            "unread": True,
+        },
+    )
+    return JSONResponse({"ok": True, "name": safe_name, "size": len(content)})
+
+
+@app.get("/api/files/download/{filename}")
+async def download_file(filename: str, pin: str = Query(...)) -> FileResponse:
+    verify_pin(pin)
+    safe_name = Path(filename).name
+    target = share_dir() / safe_name
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+    return FileResponse(target, filename=safe_name)
+
+
+@app.websocket("/ws/control")
+async def ws_control(websocket: WebSocket, pin: str = Query(...)) -> None:
+    global CONNECTED_CLIENTS
+    if pin != current_pin():
+        await websocket.close(code=4401)
+        return
+    await websocket.accept()
+    CONNECTED_CLIENTS += 1
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            msg = json.loads(raw)
+            msg_type = msg.get("type", "")
+
+            if msg_type == "mouse_move":
+                inputs.move_mouse(float(msg.get("dx", 0)), float(msg.get("dy", 0)))
+            elif msg_type == "mouse_click":
+                inputs.click_mouse(button=msg.get("button", "left"), double=bool(msg.get("double", False)))
+            elif msg_type == "mouse_down":
+                inputs.mouse_down(msg.get("button", "left"))
+            elif msg_type == "mouse_up":
+                inputs.mouse_up(msg.get("button", "left"))
+            elif msg_type == "mouse_scroll":
+                inputs.scroll(int(msg.get("dx", 0)), int(msg.get("dy", 0)))
+            elif msg_type == "screen_tap":
+                inputs.click_normalized(
+                    float(msg.get("nx", 0.5)),
+                    float(msg.get("ny", 0.5)),
+                    button=msg.get("button", "left"),
+                    monitor_index=int(msg.get("monitor", 1)),
+                )
+            elif msg_type == "key_text":
+                inputs.type_text(str(msg.get("text", "")))
+            elif msg_type == "key_press":
+                inputs.press_key(str(msg.get("key", "")))
+            elif msg_type == "hotkey":
+                keys = msg.get("keys", [])
+                if isinstance(keys, list) and keys:
+                    inputs.hotkey([str(k) for k in keys])
+            elif msg_type == "media":
+                inputs.media_action(str(msg.get("action", "")))
+            elif msg_type == "gesture":
+                inputs.precision_gesture(str(msg.get("name", "")))
+            elif msg_type == "snipping_tool":
+                inputs.trigger_snipping_tool()
+            elif msg_type == "gyro":
+                inputs.handle_gyro(
+                    float(msg.get("beta", 0)),
+                    float(msg.get("gamma", 0)),
+                    mode=str(msg.get("mode", "mouse")),
+                )
+            elif msg_type == "gamepad_button":
+                inputs.gamepad_button(str(msg.get("button", "")), bool(msg.get("pressed", False)))
+            elif msg_type == "gamepad_stick":
+                inputs.gamepad_stick(str(msg.get("stick", "left")), float(msg.get("x", 0)), float(msg.get("y", 0)))
+            elif msg_type == "ping":
+                await websocket.send_text(json.dumps({"type": "pong", "ts": msg.get("ts", 0)}))
+    except WebSocketDisconnect:
+        inputs.reset_gamepad()
+    except Exception:
+        inputs.reset_gamepad()
+    finally:
+        CONNECTED_CLIENTS = max(0, CONNECTED_CLIENTS - 1)
+
+
+@app.websocket("/ws/screen")
+async def ws_screen(
+    websocket: WebSocket,
+    pin: str = Query(...),
+    fps: int = Query(60, ge=1, le=60),
+    quality: int = Query(55, ge=20, le=90),
+    scale: float = Query(0.55, ge=0.25, le=1.0),
+    monitor: int = Query(1, ge=1, le=8),
+) -> None:
+    if pin != current_pin():
+        await websocket.close(code=4401)
+        return
+    await websocket.accept()
+    delay = 1.0 / max(1, fps)
+    try:
+        while True:
+            frame_bytes = await asyncio.to_thread(
+                screen.capture_jpeg, quality=quality, scale=scale, monitor_index=monitor
+            )
+            if frame_bytes:
+                await websocket.send_bytes(frame_bytes)
+            await asyncio.sleep(delay)
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+
+
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

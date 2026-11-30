@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="PCRemote Pro" />
+  <meta name="theme-color" content="#0b0f17" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="apple-touch-icon" href="/static/icon.svg" />
+  <link rel="stylesheet" href="/static/style.css" />
+  <title>PCRemote Pro v2.0</title>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot" id="statusDot"></span>
+      <div>
+        <h1>PCRemote Pro <span class="badge">v2.0</span></h1>
+        <p id="statusText">Not connected</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <span class="ping-pill" id="pingBadge">-- ms</span>
+      <button class="pill-btn" id="openConnectBtn">Pair</button>
+    </div>
+  </header>
+
+  <main class="views">
+    <!-- TRACKPAD & KEYBOARD -->
+    <section class="view active" id="view-trackpad">
+      <div class="pad-surface" id="trackpad">
+        <span class="pad-hint">1-finger move & tap • 2-finger scroll & right-click</span>
+      </div>
+      <div class="sens-row">
+        <label class="slider-wrap full">
+          Sensitivity <input type="range" id="sensRange" min="0.8" max="3.5" step="0.1" value="1.8" />
+          <span id="sensVal">1.8x</span>
+        </label>
+      </div>
+      <div class="mouse-row">
+        <button class="action-btn" id="leftClickBtn">Left Click</button>
+        <button class="action-btn" id="dragLockBtn">Drag: Off</button>
+        <button class="action-btn" id="rightClickBtn">Right Click</button>
+      </div>
+      <div class="keyboard-bar">
+        <input type="text" id="kbInput" placeholder="Type text to send to PC..." autocomplete="off" />
+        <button class="primary-btn" id="sendTextBtn">Send</button>
+      </div>
+      <div class="shortcut-grid">
+        <button class="chip" data-key="esc">Esc</button>
+        <button class="chip" data-key="tab">Tab</button>
+        <button class="chip" data-key="win">Win</button>
+        <button class="chip" data-key="backspace">⌫</button>
+        <button class="chip" data-key="enter">↵</button>
+        <button class="chip" data-hotkey="ctrl,c">Copy</button>
+        <button class="chip" data-hotkey="ctrl,v">Paste</button>
+        <button class="chip" data-hotkey="alt,tab">Alt+Tab</button>
+      </div>
+    </section>
+
+    <!-- SCREEN MIRROR -->
+    <section class="view" id="view-screen">
+      <div class="screen-toolbar">
+        <button class="primary-btn" id="toggleStreamBtn">Start Stream</button>
+        <select id="monitorSelect" class="compact-select">
+          <option value="1">Monitor 1</option>
+        </select>
+        <label class="slider-wrap">
+          Quality <input type="range" id="qualityRange" min="25" max="85" value="55" />
+        </label>
+        <label class="slider-wrap">
+          FPS <input type="range" id="fpsRange" min="5" max="24" value="15" />
+        </label>
+      </div>
+      <div class="screen-stage">
+        <img id="screenImg" alt="Live PC screen" />
+        <p class="empty-note" id="screenPlaceholder">Tap "Start Stream" to mirror your Windows display. Tap anywhere on the screen to click.</p>
+      </div>
+    </section>
+
+    <!-- GAMEPAD & GYROSCOPE -->
+    <section class="view" id="view-gamepad">
+      <div class="gyro-card">
+        <div>
+          <strong>iPhone Gyroscope</strong>
+          <p class="muted">Tilt phone as Air Mouse or Racing Steering</p>
+        </div>
+        <div class="gyro-controls">
+          <select id="gyroMode">
+            <option value="mouse">Air Mouse</option>
+            <option value="steering">Steering (X-Axis)</option>
+          </select>
+          <button class="primary-btn" id="toggleGyroBtn">Enable Gyro</button>
+        </div>
+      </div>
+
+      <div class="gamepad-deck">
+        <div class="shoulders">
+          <button class="gp-btn wide" data-gp="LB">LB</button>
+          <button class="gp-btn small" data-gp="BACK">BACK</button>
+          <button class="gp-btn small" data-gp="START">START</button>
+          <button class="gp-btn wide" data-gp="RB">RB</button>
+        </div>
+        <div class="gp-main">
+          <div class="dpad">
+            <span></span><button class="gp-btn" data-gp="UP">▲</button><span></span>
+            <button class="gp-btn" data-gp="LEFT">◀</button><span class="dpad-center"></span><button class="gp-btn" data-gp="RIGHT">▶</button>
+            <span></span><button class="gp-btn" data-gp="DOWN">▼</button><span></span>
+          </div>
+          <div class="abxy">
+            <span></span><button class="gp-btn face y" data-gp="Y">Y</button><span></span>
+            <button class="gp-btn face x" data-gp="X">X</button><span></span><button class="gp-btn face b" data-gp="B">B</button>
+            <span></span><button class="gp-btn face a" data-gp="A">A</button><span></span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MEDIA, SYSTEM & POWER -->
+    <section class="view" id="view-media">
+      <div class="card">
+        <h3>Media & Volume</h3>
+        <div class="btn-grid-3">
+          <button class="action-btn" data-media="prev">⏮ Prev</button>
+          <button class="primary-btn" data-media="play_pause">⏯ Play/Pause</button>
+          <button class="action-btn" data-media="next">Next ⏭</button>
+          <button class="action-btn" data-media="vol_down">🔉 Vol -</button>
+          <button class="action-btn" data-media="mute">🔇 Mute</button>
+          <button class="action-btn" data-media="vol_up">🔊 Vol +</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>System Monitor</h3>
+          <button class="pill-btn" id="refreshStatsBtn">Refresh</button>
+        </div>
+        <div class="stats-grid">
+          <div class="stat"><span class="label">CPU</span><strong id="statCpu">--%</strong></div>
+          <div class="stat"><span class="label">RAM</span><strong id="statRam">--%</strong></div>
+          <div class="stat"><span class="label">Disk</span><strong id="statDisk">--%</strong></div>
+          <div class="stat"><span class="label">Battery</span><strong id="statBatt">--</strong></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Power Controls</h3>
+        <div class="btn-grid-2">
+          <button class="action-btn" data-power="lock">🔒 Lock PC</button>
+          <button class="action-btn" data-power="sleep">🌙 Sleep</button>
+          <button class="danger-btn" data-power="restart">🔄 Restart</button>
+          <button class="danger-btn" data-power="shutdown">⏻ Shutdown</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- FILE TRANSFER -->
+    <section class="view" id="view-files">
+      <div class="card">
+        <h3>Send File to PC</h3>
+        <div class="upload-row">
+          <input type="file" id="filePicker" />
+          <button class="primary-btn" id="uploadBtn">Upload</button>
+        </div>
+        <p class="muted" id="uploadStatus"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h3>PC Shared Folder</h3>
+          <button class="pill-btn" id="refreshFilesBtn">Refresh</button>
+        </div>
+        <ul class="file-list" id="fileList">
+          <li class="muted">Connect to load files.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button class="tab active" data-tab="trackpad">Trackpad</button>
+    <button class="tab" data-tab="screen">Screen</button>
+    <button class="tab" data-tab="gamepad">Gamepad</button>
+    <button class="tab" data-tab="media">Media</button>
+    <button class="tab" data-tab="files">Files</button>
+  </nav>
+
+  <!-- PAIRING MODAL -->
+  <div class="modal" id="connectModal">
+    <div class="modal-card">
+      <h2>Connect to Windows PC</h2>
+      <label>Server URL (leave default if opened from PC)</label>
+      <input type="text" id="hostInput" placeholder="http://192.168.1.10:8765" />
+      <label>6-Digit Pairing PIN</label>
+      <input type="tel" id="pinInput" maxlength="6" placeholder="123456" />
+      <p class="error-text" id="connectError"></p>
+      <div class="modal-actions">
+        <button class="action-btn" id="closeConnectBtn">Cancel</button>
+        <button class="primary-btn" id="connectBtn">Connect</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
