@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>R Control Companion</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 16px;
+      background: #0b0f17;
+      color: #f3f6ff;
+      font-family: "Segoe UI Variable", "Segoe UI", sans-serif;
+    }
+    .card {
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(212, 175, 55, 0.35);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .hdr { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+    .hdr img { width: 56px; height: 56px; border-radius: 14px; }
+    .hdr strong { color: #f4d06f; font-size: 16px; }
+    .hdr small { color: #9aa7c4; }
+    .act {
+      display: flex; align-items: center; gap: 10px;
+      padding: 10px 12px; border-radius: 12px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.12);
+      color: #f3f6ff; cursor: pointer; font-size: 13px; text-decoration: none;
+    }
+    .act:hover { border-color: #d4af37; }
+    h4 { margin: 8px 0 4px; font-size: 12px; color: #9aa7c4; }
+    .item { font-size: 12px; padding: 8px 10px; border-radius: 10px; background: rgba(255,255,255,0.05); margin-bottom: 6px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="hdr">
+      <img src="/static/desktop/logo.jpg" alt="R Control" />
+      <strong id="devName">Rushi's iPhone</strong>
+      <small id="devMeta">R Control • Connected</small>
+    </div>
+    <a class="act" href="/desktop" target="_blank">💬 Messages</a>
+    <a class="act" href="/desktop" target="_blank">📞 Calls</a>
+    <a class="act" href="/desktop" target="_blank">📁 Send Files</a>
+    <a class="act" href="/desktop" target="_blank">📱 Mirror iPhone Screen</a>
+    <h4>Recent</h4>
+    <div id="recentFeed"></div>
+  </div>
+  <script>
+    fetch("/api/desktop/bootstrap").then(r => r.json()).then(d => {
+      const dev = (d.devices || []).find(x => x.id === d.active_device_id) || d.devices?.[0];
+      if (dev) document.getElementById("devName").textContent = dev.name;
+      const sm = d.settings?.start_menu || {};
+      const feed = document.getElementById("recentFeed");
+      if (!sm.recent_content) { feed.innerHTML = "<small>Recent content hidden in Start Menu Personalization.</small>"; return; }
+      const notifs = sm.recent_notifications ? (d.notifications || []).slice(0, 4) : [];
+      feed.innerHTML = notifs.length
+        ? notifs.map(n => `<div class="item"><strong>${n.title}</strong><br/><span style="color:#9aa7c4">${sm.notification_previews ? n.body : "Preview hidden"}</span></div>`).join("")
+        : "<small style='color:#9aa7c4'>No recent activity yet.</small>";
+    });
+  </script>
+</body>
+</html>

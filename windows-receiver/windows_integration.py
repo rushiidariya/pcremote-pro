@@ -1,0 +1,312 @@
+"""
+Windows OS integration helpers for R Control v3.0:
+- Startup app registration (HKCU Run registry)
+- Desktop shortcut & Start Menu shortcut creation (.lnk with R Control icon)
+- Opening Windows Settings deep links (ms-settings:...)
+- Launching AirPlayServer.exe when configured
+- Cross-device clipboard read/write
+"""
+
+from __future__ import annotations
+
+import os
+import platform
+import shutil
+import tempfile
+import subprocess
+import sys
+from pathlib import Path
+from typing import Tuple
+
+APP_NAME = "R Control"
+REG_VALUE_NAME = "RControl"
+
+
+def get_executable_path() -> str:
+    if getattr(sys, "frozen", False):
+        return sys.executable
+    return str(Path(__file__).resolve().parent / "r_control_app.py")
+
+
+def get_executable_command() -> str:
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"'
+    return f'"{sys.executable}" "{Path(__file__).resolve().parent / "r_control_app.py"}"'
+
+
+def is_autostart_enabled() -> bool:
+    if platform.system() != "Windows":
+        return False
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            0,
+            winreg.KEY_READ,
+        ) as key:
+            winreg.QueryValueEx(key, REG_VALUE_NAME)
+            return True
+    except Exception:
+        return False
+
+
+def set_autostart(enabled: bool) -> Tuple[bool, str]:
+    if platform.system() != "Windows":
+        return False, "Auto-start is only supported on Windows"
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            0,
+            winreg.KEY_SET_VALUE,
+        ) as key:
+            if enabled:
+                winreg.SetValueEx(
+                    key, REG_VALUE_NAME, 0, winreg.REG_SZ, get_executable_command()
+                )
+            else:
+                try:
+                    winreg.DeleteValue(key, REG_VALUE_NAME)
+                except FileNotFoundError:
+                    pass
+        return True, f"Startup {'enabled' if enabled else 'disabled'}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def _create_windows_lnk(lnk_path: Path, icon_path: Path | None = None) -> Tuple[bool, str]:
+    if platform.system() != "Windows":
+        return False, "Shortcuts can only be created on Windows"
+    target = sys.executable if getattr(sys, "frozen", False) else sys.executable
+    args = "" if getattr(sys, "frozen", False) else f'"{Path(__file__).resolve().parent / "r_control_app.py"}"'
+    workdir = str(Path(target).parent)
+    icon_line = f'$s.IconLocation = "{icon_path}"' if icon_path and icon_path.exists() else ""
+    ps_script = f'''
+$ws = New-Object -ComObject WScript.Shell
+$s = $ws.CreateShortcut("{lnk_path}")
+$s.TargetPath = "{target}"
+$s.Arguments = '{args}'
+$s.WorkingDirectory = "{workdir}"
+{icon_line}
+$s.Save()
+'''
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+            check=True,
+            capture_output=True,
+        )
+        return True, f"Created shortcut: {lnk_path}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def create_desktop_shortcut(icon_path: Path | None = None) -> Tuple[bool, str]:
+    desktop = Path.home() / "Desktop"
+    return _create_windows_lnk(desktop / f"{APP_NAME}.lnk", icon_path)
+
+
+def create_start_menu_shortcut(icon_path: Path | None = None) -> Tuple[bool, str]:
+    programs = Path(os.environ.get("APPDATA", str(Path.home()))) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    programs.mkdir(parents=True, exist_ok=True)
+    return _create_windows_lnk(programs / f"{APP_NAME}.lnk", icon_path)
+
+
+def open_windows_settings(uri: str) -> Tuple[bool, str]:
+    if platform.system() != "Windows":
+        return False, "Windows Settings only available on Windows"
+    allowed = {
+        "notifications": "ms-settings:notifications",
+        "privacy-notifications": "ms-settings:privacy-notifications",
+        "calls": "ms-settings:mobile-devices",
+        "messages": "ms-settings:mobile-devices",
+        "apps": "ms-settings:mobile-devices",
+        "mobile-devices": "ms-settings:mobile-devices",
+        "transparency": "ms-settings:personalization-colors",
+        "start": "ms-settings:personalization-start",
+        "bluetooth": "ms-settings:bluetooth",
+    }
+    target = allowed.get(uri, "ms-settings:mobile-devices")
+    try:
+        os.startfile(target)  # type: ignore[attr-defined]
+        return True, f"Opened {target}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def open_folder(path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    if platform.system() == "Windows":
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    else:
+        subprocess.Popen(["xdg-open", str(path)])
+
+
+def launch_airplay_server(exe_path: str) -> Tuple[bool, str]:
+    if not exe_path:
+        return False, "Set your AirPlayServer.exe path first (compiled from AirPlayServer-master)."
+    p = Path(exe_path)
+    if not p.exists():
+        return False, f"AirPlayServer executable not found: {exe_path}"
+    try:
+        subprocess.Popen([str(p)], cwd=str(p.parent))
+        return True, f"Launched {p.name}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+UNINSTALL_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\RControl"
+
+
+def register_windows_uninstaller(version: str, icon_path: Path | None = None) -> Tuple[bool, str]:
+    """Register R Control in Windows Control Panel (Programs and Features) & Settings -> Installed Apps."""
+    if platform.system() != "Windows":
+        return False, "Windows uninstall registration only applies on Windows"
+    if not getattr(sys, "frozen", False):
+        return False, "Skipped uninstall registration in non-frozen dev mode"
+
+    try:
+        import winreg
+
+        exe_path = Path(sys.executable).resolve()
+        appdata_dir = Path(os.environ.get("APPDATA", str(Path.home()))) / "RControl"
+        appdata_dir.mkdir(parents=True, exist_ok=True)
+
+        # Copy icon to permanent AppData path so Control Panel always shows the Gold R icon
+        display_icon = f"{exe_path},0"
+        if icon_path and icon_path.exists():
+            persisted_ico = appdata_dir / "r_control.ico"
+            try:
+                shutil.copy2(icon_path, persisted_ico)
+                display_icon = f"{persisted_ico},0"
+            except Exception:
+                pass
+
+        size_kb = max(1024, int(exe_path.stat().st_size // 1024)) if exe_path.exists() else 45000
+
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, UNINSTALL_REG_PATH) as key:
+            winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, APP_NAME)
+            winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, str(version))
+            winreg.SetValueEx(key, "Publisher", 0, winreg.REG_SZ, "Rushi Idariya")
+            winreg.SetValueEx(key, "DisplayIcon", 0, winreg.REG_SZ, display_icon)
+            winreg.SetValueEx(key, "InstallLocation", 0, winreg.REG_SZ, str(exe_path.parent))
+            winreg.SetValueEx(key, "UninstallString", 0, winreg.REG_SZ, f'"{exe_path}" --uninstall')
+            winreg.SetValueEx(key, "QuietUninstallString", 0, winreg.REG_SZ, f'"{exe_path}" --uninstall --quiet')
+            winreg.SetValueEx(key, "URLInfoAbout", 0, winreg.REG_SZ, "https://github.com/rushiidariya/pcremote-pro")
+            winreg.SetValueEx(key, "EstimatedSize", 0, winreg.REG_DWORD, size_kb)
+            winreg.SetValueEx(key, "NoModify", 0, winreg.REG_DWORD, 1)
+            winreg.SetValueEx(key, "NoRepair", 0, winreg.REG_DWORD, 1)
+
+        return True, "Registered in Windows Programs and Features"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def run_windows_uninstall(quiet: bool = False) -> None:
+    """Cleanly uninstall R Control when triggered from Control Panel or Settings -> Installed Apps."""
+    if platform.system() != "Windows":
+        sys.exit(0)
+
+    import ctypes
+    import winreg
+
+    if not quiet:
+        MB_YESNO = 0x04
+        MB_ICONQUESTION = 0x20
+        IDYES = 6
+        resp = ctypes.windll.user32.MessageBoxW(
+            0,
+            "Uninstall R Control?\n\nThis will close R Control, remove shortcuts, startup entry, saved data, and delete R Control.exe.",
+            "Uninstall R Control",
+            MB_YESNO | MB_ICONQUESTION,
+        )
+        if resp != IDYES:
+            sys.exit(0)
+
+    # 1. Remove Startup registry entries
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            0,
+            winreg.KEY_SET_VALUE,
+        ) as key:
+            for val_name in (REG_VALUE_NAME, APP_NAME):
+                try:
+                    winreg.DeleteValue(key, val_name)
+                except FileNotFoundError:
+                    pass
+    except Exception:
+        pass
+
+    # 2. Remove Programs and Features / Installed Apps registry key
+    try:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, UNINSTALL_REG_PATH)
+    except Exception:
+        pass
+
+    # 3. Remove Desktop & Start Menu shortcuts
+    for lnk in (
+        Path.home() / "Desktop" / f"{APP_NAME}.lnk",
+        Path(os.environ.get("APPDATA", str(Path.home())))
+        / "Microsoft"
+        / "Windows"
+        / "Start Menu"
+        / "Programs"
+        / f"{APP_NAME}.lnk",
+    ):
+        try:
+            if lnk.exists():
+                lnk.unlink()
+        except Exception:
+            pass
+
+    # 4. Spawn detached cleanup helper to stop running instances, remove AppData, and delete R Control.exe
+    exe_path = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else None
+    appdata_dir = Path(os.environ.get("APPDATA", str(Path.home()))) / "RControl"
+    temp_bat = Path(tempfile.gettempdir()) / "rcontrol_uninstall.bat"
+
+    delete_exe_block = ""
+    if exe_path is not None:
+        delete_exe_block = f"""
+set "EXE={exe_path}"
+taskkill /F /IM "{exe_path.name}" >NUL 2>&1
+set /a tries=0
+:del_exe_loop
+del /F /Q "%EXE%" >NUL 2>&1
+if not exist "%EXE%" goto after_exe
+set /a tries+=1
+if %tries% GEQ 15 goto after_exe
+timeout /t 1 /nobreak >NUL
+goto del_exe_loop
+:after_exe
+"""
+
+    done_msg_line = (
+        ""
+        if quiet
+        else "powershell -NoProfile -WindowStyle Hidden -Command \"Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('R Control has been uninstalled.', 'R Control')\" >NUL 2>&1"
+    )
+
+    bat_content = f"""@echo off
+setlocal
+timeout /t 1 /nobreak >NUL
+{delete_exe_block}
+rmdir /S /Q "{appdata_dir}" >NUL 2>&1
+{done_msg_line}
+del "%~f0" >NUL 2>&1
+"""
+    try:
+        temp_bat.write_text(bat_content, encoding="utf-8")
+        subprocess.Popen(
+            ["cmd.exe", "/c", str(temp_bat)],
+            creationflags=subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS,
+            close_fds=True,
+        )
+    except Exception:
+        pass
+    os._exit(0)
