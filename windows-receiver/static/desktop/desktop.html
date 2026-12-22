@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="Liquid Glass">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>R Control</title>
+  <link rel="stylesheet" href="/static/desktop/desktop.css" />
+</head>
+<body>
+  <!-- Ambient Liquid Glass Background -->
+  <div class="ambient-bg">
+    <div class="orb orb-gold"></div>
+    <div class="orb orb-blue"></div>
+    <div class="orb orb-violet"></div>
+  </div>
+
+  <!-- SVG Filters container for Liquid Glass Digital Clock -->
+  <div id="clockSvgHost" style="position:absolute;width:0;height:0;overflow:hidden;"></div>
+
+  <!-- Splash Screen (IMG_3739.jpg) -->
+  <div id="splashScreen" class="splash">
+    <div class="splash-card glass-panel">
+      <img src="/static/desktop/logo.jpg" alt="R Control Logo" class="splash-logo" />
+      <h1>R Control</h1>
+      <p>Windows &amp; iPhone Unified Command Center</p>
+      <div class="splash-bar"><div class="splash-fill"></div></div>
+    </div>
+  </div>
+
+  <!-- Main Desktop Shell -->
+  <div class="app-shell">
+    <!-- Left Device & Notifications Rail -->
+    <aside class="left-rail glass-panel">
+      <div class="brand-row">
+        <img src="/static/desktop/logo.jpg" alt="R Control" class="mini-logo" />
+        <div>
+          <div class="brand-title">R Control</div>
+          <div class="brand-sub" id="activeDeviceLabel">Rushi's iPhone</div>
+        </div>
+        <span class="status-dot" id="connDot" title="Connection Status"></span>
+      </div>
+
+      <!-- Liquid Glass Digital Clock Widget -->
+      <div class="clock-widget glass-sub">
+        <div class="clock-scale-wrap">
+          <div class="clock-container">
+            <div class="number hour-1"><div class="glass glass-0"></div></div>
+            <div class="number hour-2"><div class="glass glass-0"></div></div>
+            <div class="number separator"><div class="glass glass-points"></div></div>
+            <div class="number minute-1"><div class="glass glass-0"></div></div>
+            <div class="number minute-2"><div class="glass glass-0"></div></div>
+          </div>
+        </div>
+        <div class="clock-date" id="clockDate">--</div>
+      </div>
+
+      <!-- Quick Device Controls -->
+      <div class="quick-controls">
+        <button class="q-btn" id="btnDnd" title="Ctrl+Shift+D">🌙 DND</button>
+        <button class="q-btn" id="btnAudio" title="Ctrl+Shift+A">🎵 Audio</button>
+        <button class="q-btn" id="btnVolMode" title="Ctrl+Shift+V">🔊 On</button>
+        <button class="q-btn" id="btnPhoneScreen" title="Ctrl+P">📱 Screen</button>
+      </div>
+
+      <!-- Liquid Glass Volume Range Slider -->
+      <div class="lg-slider-card glass-sub">
+        <div class="lg-slider-head">
+          <span>Device Volume</span>
+          <strong id="volValue">75%</strong>
+        </div>
+        <div class="lg-slider-wrap">
+          <input type="range" id="volSlider" class="lg-range" min="0" max="100" value="75" />
+        </div>
+      </div>
+
+      <!-- Notifications Feed -->
+      <div class="notif-header">
+        <span>Notifications</span>
+        <button class="link-btn" id="btnClearNotifs" title="Ctrl+Alt+K">Clear all</button>
+      </div>
+      <div class="notif-list" id="notifList"></div>
+    </aside>
+
+    <!-- Main Right Workspace -->
+    <div class="workspace">
+      <!-- Top Navigation Bar -->
+      <header class="top-nav glass-panel">
+        <nav class="nav-tabs">
+          <button class="nav-tab active" data-view="calls">📞 Calls <kbd>Ctrl+1</kbd></button>
+          <button class="nav-tab" data-view="messages">💬 Messages <kbd>Ctrl+2</kbd></button>
+          <button class="nav-tab" data-view="photos">🖼️ Photos <kbd>Ctrl+3</kbd></button>
+          <button class="nav-tab" data-view="apps">📱 Apps <kbd>Ctrl+4</kbd></button>
+          <button class="nav-tab" data-view="screen">🖥️ iPhone Screen <kbd>Ctrl+P</kbd></button>
+          <button class="nav-tab" data-view="remote">🎮 PC Remote</button>
+        </nav>
+        <div class="nav-right">
+          <button class="icon-btn" id="btnRefresh" title="Refresh (Ctrl+R / F5)">🔄</button>
+          <button class="icon-btn" id="btnShortcuts" title="Keyboard Shortcuts (Ctrl+.)">⌨️</button>
+          <button class="icon-btn" id="btnSettings" title="Settings (Ctrl+,)">⚙️</button>
+        </div>
+      </header>
+
+      <!-- Views Container -->
+      <main class="view-stage">
+        <!-- CALLS VIEW (Ctrl+1) -->
+        <section class="panel-view active" id="view-calls">
+          <div class="two-col">
+            <div class="glass-panel card-pad">
+              <h2>Dialer &amp; Active Call</h2>
+              <p class="muted">Place and manage calls via Bluetooth HFP / Windows Phone Link bridge.</p>
+              <input type="tel" id="dialInput" class="glass-input" placeholder="Enter phone number..." />
+              <div class="dial-grid" id="dialGrid">
+                <button class="dial-key">1</button><button class="dial-key">2</button><button class="dial-key">3</button>
+                <button class="dial-key">4</button><button class="dial-key">5</button><button class="dial-key">6</button>
+                <button class="dial-key">7</button><button class="dial-key">8</button><button class="dial-key">9</button>
+                <button class="dial-key">*</button><button class="dial-key">0</button><button class="dial-key">#</button>
+              </div>
+              <div class="btn-row">
+                <button class="gold-btn" id="btnDial">📞 Call</button>
+                <button class="glass-btn" id="btnMuteCall" title="Ctrl+Shift+M">🔇 Mute</button>
+                <button class="danger-btn" id="btnEndCall" title="Ctrl+Shift+H">📵 End Call</button>
+              </div>
+            </div>
+            <div class="glass-panel card-pad">
+              <h2>Recent Calls</h2>
+              <div id="callsList" class="stack-list"><p class="muted">No recent calls logged yet.</p></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- MESSAGES VIEW (Ctrl+2) -->
+        <section class="panel-view" id="view-messages">
+          <div class="glass-panel card-pad full-h">
+            <div class="row-between">
+              <h2>Messages</h2>
+              <button class="gold-btn" id="btnNewMessage" title="Ctrl+N">+ New Message</button>
+            </div>
+            <div class="msg-compose-top">
+              <input type="text" id="msgToInput" class="glass-input" placeholder="Recipient name or phone number..." />
+            </div>
+            <div class="msg-thread" id="msgThread">
+              <p class="muted">Messages sent or synced appear here. Press Ctrl+N to start a new message.</p>
+            </div>
+            <div class="msg-bar">
+              <textarea id="msgInput" class="glass-input" rows="2" placeholder="Type message (Shift+Enter for new line, Enter to send)..."></textarea>
+              <button class="gold-btn" id="btnSendMsg">Send</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- PHOTOS VIEW (Ctrl+3) -->
+        <section class="panel-view" id="view-photos">
+          <div class="glass-panel card-pad full-h">
+            <div class="row-between">
+              <h2>Photos</h2>
+              <div class="btn-row">
+                <button class="glass-btn" id="btnRefreshPhotos">🔄 Refresh</button>
+                <button class="glass-btn" id="btnOpenShareFolder">📁 Open Shared Folder</button>
+              </div>
+            </div>
+            <p class="muted">Click any photo to open the viewer (Arrows: Prev/Next • Ctrl+C: Copy • Ctrl+S: Save • Ctrl+H: Share • Delete: Delete • Esc: Close).</p>
+            <div class="photo-grid" id="photoGrid"></div>
+          </div>
+        </section>
+
+        <!-- APPS VIEW (Ctrl+4) -->
+        <section class="panel-view" id="view-apps">
+          <div class="glass-panel card-pad full-h">
+            <div class="row-between">
+              <h2>Mobile Apps</h2>
+              <button class="glass-btn" data-win-settings="apps">Windows Mobile Settings</button>
+            </div>
+            <p class="muted">Launch iPhone screen mirroring via AirPlay or quick-open paired web/mobile companion apps directly on Windows.</p>
+            <div class="apps-grid">
+              <div class="app-tile glass-sub" data-open-view="screen"><span>📱</span><strong>iPhone Screen (AirPlay)</strong></div>
+              <div class="app-tile glass-sub" data-open-url="https://web.whatsapp.com"><span>💬</span><strong>WhatsApp</strong></div>
+              <div class="app-tile glass-sub" data-open-url="https://www.instagram.com"><span>📸</span><strong>Instagram</strong></div>
+              <div class="app-tile glass-sub" data-open-url="https://web.telegram.org"><span>✈️</span><strong>Telegram</strong></div>
+              <div class="app-tile glass-sub" data-open-url="https://www.youtube.com"><span>▶️</span><strong>YouTube</strong></div>
+              <div class="app-tile glass-sub" data-open-url="https://photos.google.com"><span>🖼️</span><strong>Google Photos</strong></div>
+              <div class="app-tile glass-sub" data-open-url="https://www.icloud.com/photos/"><span>☁️</span><strong>iCloud Photos</strong></div>
+              <div class="app-tile glass-sub" data-open-url="https://music.apple.com"><span>🎵</span><strong>Apple Music</strong></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- IPHONE SCREEN / AIRPLAY VIEW (Ctrl+P) -->
+        <section class="panel-view" id="view-screen">
+          <div class="glass-panel card-pad full-h">
+            <div class="row-between">
+              <h2>Show iPhone Screen on Windows (AirPlay)</h2>
+              <button class="gold-btn" id="btnLaunchAirplay">▶ Launch AirPlayServer</button>
+            </div>
+            <p class="muted">Connects with your <strong>AirPlayServer-master</strong> receiver so you can open Control Center → Screen Mirroring on your iPhone and mirror live onto Windows.</p>
+            <div class="form-row">
+              <label>AirPlayServer.exe Path</label>
+              <div class="btn-row">
+                <input type="text" id="airplayPathInput" class="glass-input" placeholder="C:\path\to\AirPlayServer-master\bin\Release\AirPlayServer.exe" />
+                <button class="glass-btn" id="btnSaveAirplayPath">Save Path</button>
+              </div>
+            </div>
+            <div class="airplay-status glass-sub" id="airplayStatusBox">
+              <strong>How to mirror your iPhone screen:</strong>
+              <ol>
+                <li>Build or point to <code>AirPlayServer.exe</code> from your <code>AirPlayServer-master</code> folder above and click <strong>Launch AirPlayServer</strong>.</li>
+                <li>Make sure your iPhone and Windows laptop are on the same Wi-Fi network.</li>
+                <li>Swipe down on your iPhone for <strong>Control Center → Screen Mirroring</strong> and select your PC.</li>
+              </ol>
+            </div>
+          </div>
+        </section>
+
+        <!-- PC REMOTE / PAIRING VIEW -->
+        <section class="panel-view" id="view-remote">
+          <div class="two-col">
+            <div class="glass-panel card-pad">
+              <h2>Pair iPhone with R Control</h2>
+              <p class="muted">Open R Control (or Safari) on your iPhone using this URL and 6-digit PIN:</p>
+              <div class="pair-box glass-sub">
+                <div><span class="muted">Local URL</span><strong id="remoteUrl">--</strong></div>
+                <div><span class="muted">Pairing PIN</span><strong class="gold-text" id="remotePin">------</strong></div>
+                <div><span class="muted">Connected Clients</span><strong id="remoteClients">0</strong></div>
+              </div>
+              <div class="btn-row">
+                <button class="gold-btn" id="btnCopyUrl">Copy URL</button>
+                <button class="glass-btn" id="btnNewPin">Regenerate PIN</button>
+                <button class="glass-btn" id="btnOpenShare2">Open Shared Folder</button>
+              </div>
+            </div>
+            <div class="glass-panel card-pad">
+              <h2>PC Remote Features Active</h2>
+              <ul class="feature-bullets">
+                <li>Multi-touch Trackpad, Keyboard &amp; Windows Shortcuts</li>
+                <li>Multi-Monitor Live Screen Mirroring (PC → iPhone)</li>
+                <li>Virtual Xbox 360 Gamepad &amp; iPhone Gyroscope Air-Mouse</li>
+                <li>Media, Volume, System Monitor &amp; Power Controls</li>
+                <li>Two-way File Transfer &amp; Cross-Device Clipboard</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- SETTINGS VIEW (Ctrl+,) -->
+        <section class="panel-view" id="view-settings">
+          <div class="settings-layout">
+            <div class="settings-nav glass-panel">
+              <button class="s-tab active" data-stab="general">General</button>
+              <button class="s-tab" data-stab="devices">Mobile Devices</button>
+              <button class="s-tab" data-stab="features">Features</button>
+              <button class="s-tab" data-stab="additional">Additional Settings</button>
+              <button class="s-tab" data-stab="startmenu">Start Menu Personalization</button>
+            </div>
+            <div class="settings-body glass-panel card-pad" id="settingsBody">
+              <!-- Populated dynamically from CONFIG.settings -->
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Photo Lightbox Modal -->
+  <div id="photoModal" class="modal">
+    <div class="modal-box glass-panel photo-modal-box">
+      <div class="row-between">
+        <strong id="photoModalTitle">Photo</strong>
+        <div class="btn-row">
+          <button class="glass-btn" id="pmPrev">◀ Prev</button>
+          <button class="glass-btn" id="pmNext">Next ▶</button>
+          <button class="glass-btn" id="pmCopy" title="Ctrl+C">Copy</button>
+          <button class="glass-btn" id="pmSave" title="Ctrl+S">Save as</button>
+          <button class="glass-btn" id="pmShare" title="Ctrl+H">Share</button>
+          <button class="danger-btn" id="pmDelete" title="Delete">Delete</button>
+          <button class="glass-btn" id="pmClose" title="Esc">✕</button>
+        </div>
+      </div>
+      <img id="photoModalImg" alt="Preview" />
+    </div>
+  </div>
+
+  <!-- Keyboard Shortcuts Modal (Ctrl+.) -->
+  <div id="shortcutsModal" class="modal">
+    <div class="modal-box glass-panel shortcuts-box">
+      <div class="row-between">
+        <h2>Keyboard Shortcuts</h2>
+        <button class="glass-btn" id="closeShortcutsBtn">✕</button>
+      </div>
+      <div class="sc-grid">
+        <div>
+          <h4>Device</h4>
+          <p><span>Do not disturb on/off</span><kbd>Ctrl+Shift+D</kbd></p>
+          <p><span>Audio player on/off</span><kbd>Ctrl+Shift+A</kbd></p>
+          <p><span>Volume / Vibrate / Off</span><kbd>Ctrl+Shift+V</kbd></p>
+          <p><span>Open phone screen</span><kbd>Ctrl+P</kbd></p>
+          <p><span>Refresh</span><kbd>Ctrl+R / F5</kbd></p>
+          <h4>Notifications</h4>
+          <p><span>Clear all</span><kbd>Ctrl+Alt+K</kbd></p>
+          <h4>Calls</h4>
+          <p><span>Mute / unmute</span><kbd>Ctrl+Shift+M</kbd></p>
+          <p><span>End call</span><kbd>Ctrl+Shift+H</kbd></p>
+        </div>
+        <div>
+          <h4>Navigation</h4>
+          <p><span>Open Calls</span><kbd>Ctrl+1</kbd></p>
+          <p><span>Open Messages</span><kbd>Ctrl+2</kbd></p>
+          <p><span>Open Photos</span><kbd>Ctrl+3</kbd></p>
+          <p><span>Open Apps</span><kbd>Ctrl+4</kbd></p>
+          <p><span>Open Settings</span><kbd>Ctrl+,</kbd></p>
+          <p><span>Keyboard shortcuts</span><kbd>Ctrl+.</kbd></p>
+          <h4>Messages &amp; Photos</h4>
+          <p><span>New message / New line</span><kbd>Ctrl+N / Shift+Enter</kbd></p>
+          <p><span>Prev / Next photo</span><kbd>← ↑ / → ↓</kbd></p>
+          <p><span>Share / Copy / Open / Save</span><kbd>Ctrl+H / C / O / S</kbd></p>
+          <p><span>Delete / Close photo</span><kbd>Del / Esc</kbd></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- First-Run Setup Modal -->
+  <div id="firstRunModal" class="modal">
+    <div class="modal-box glass-panel">
+      <div class="center-col">
+        <img src="/static/desktop/logo.jpg" alt="R Control" class="mini-logo lg" />
+        <h2>Welcome to R Control</h2>
+        <p class="muted">Choose your Windows startup and shortcut preferences:</p>
+      </div>
+      <label class="chk-row"><input type="checkbox" id="frStartup" checked /> Start R Control automatically when laptop turns on</label>
+      <label class="chk-row"><input type="checkbox" id="frDesktop" checked /> Create R Control Desktop Shortcut</label>
+      <label class="chk-row"><input type="checkbox" id="frStartMenu" checked /> Show R Control in Windows Start Menu &amp; Companion Panel</label>
+      <div class="btn-row end">
+        <button class="gold-btn" id="btnFinishFirstRun">Save &amp; Continue</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="/static/desktop/desktop.js"></script>
+</body>
+</html>
