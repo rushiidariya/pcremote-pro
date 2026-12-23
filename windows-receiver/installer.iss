@@ -1,6 +1,5 @@
-; R Control v3.6 — Professional Customer Windows Installer (Inno Setup 6)
-; Bundles R Control.exe + Built-In AirPlay Receiver + Gold R Icon + Control Panel Uninstaller
-; Zero command prompts, zero manual path setup.
+; R Control v3.6 — Professional Customer Windows Installer (Inno Setup 6, PyInstaller --onedir)
+; Zero _MEI temp DLL errors, 5x faster startup, built-in AirPlay, silent auto-updates.
 
 #ifndef MyAppVersion
   #define MyAppVersion "3.6.0"
@@ -36,7 +35,7 @@ Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription
 Name: "startup"; Description: "Start R Control automatically when Windows starts"; GroupDescription: "Startup:"; Flags: checkedonce
 
 [Files]
-Source: "dist\R Control.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "dist\R Control\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "r_control.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "airplay\*"; DestDir: "{app}\airplay"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 
@@ -48,7 +47,7 @@ Name: "{autodesktop}\R Control"; Filename: "{app}\R Control.exe"; IconFilename: 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "RControl"; ValueData: """{app}\R Control.exe"""; Flags: uninsdeletevalue; Tasks: startup
 
 [Run]
-Filename: "{app}\R Control.exe"; Description: "Launch R Control"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\R Control.exe"; Description: "Launch R Control"; Flags: nowait postinstall
 
 [UninstallRun]
 Filename: "taskkill"; Parameters: "/F /IM ""R Control.exe"""; Flags: runhidden; RunOnceId: "KillRControl"

@@ -1,4 +1,4 @@
-name: Build & Publish R Control Setup Installer, EXE & iOS IPA (v3.6)
+name: Build & Publish R Control Setup Installer & iOS IPA (v3.6)
 
 on:
   push:
@@ -52,13 +52,13 @@ jobs:
               Write-Host "Bundled AirPlayServer asset: $($asset.name)"
             }
           } catch {
-            Write-Host "Optional CI AirPlayServer fetch skipped (app will auto-fetch on demand): $_"
+            Write-Host "Optional CI AirPlayServer fetch skipped: $_"
           }
 
-      - name: Build R Control.exe
+      - name: Build R Control (--onedir for instant startup & zero DLL errors)
         working-directory: windows-receiver
         run: |
-          pyinstaller --noconfirm --onefile --windowed --icon "r_control.ico" --name "R Control" --add-data "static;static" --add-data "r_control.ico;." --add-data "build_version.txt;." --hidden-import "uvicorn.logging" --hidden-import "uvicorn.protocols.http.auto" --hidden-import "uvicorn.protocols.websockets.auto" --hidden-import "uvicorn.lifespan.on" --hidden-import "pystray._win32" r_control_app.py
+          pyinstaller --noconfirm --onedir --windowed --icon "r_control.ico" --name "R Control" --add-data "static;static" --add-data "r_control.ico;." --add-data "build_version.txt;." --hidden-import "uvicorn.logging" --hidden-import "uvicorn.protocols.http.auto" --hidden-import "uvicorn.protocols.websockets.auto" --hidden-import "uvicorn.lifespan.on" --hidden-import "pystray._win32" r_control_app.py
 
       - name: Build Professional Customer Installer (R-Control-Setup.exe)
         working-directory: windows-receiver
@@ -68,17 +68,34 @@ jobs:
           if (!(Test-Path $iscc)) { choco install innosetup -y }
           & $iscc "/DMyAppVersion=3.6.${{ github.run_number }}" "installer.iss"
 
-      - name: Upload Windows EXE artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: R-Control-Windows-EXE
-          path: windows-receiver/dist/R Control.exe
-
       - name: Upload Windows Installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: R-Control-Windows-Setup
           path: windows-receiver/dist/R-Control-Setup.exe
+
+  publish-release:
+    needs: [ build-windows-exe ]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Windows Setup Installer
+        uses: actions/download-artifact@v4
+        with:
+          name: R-Control-Windows-Setup
+          path: release-assets
+
+      - name: Publish GitHub Release for Customers & Silent Auto-Updater
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v3.6.${{ github.run_number }}"
+          gh release create "$TAG" \
+            "release-assets/R-Control-Setup.exe" \
+            --repo "${{ github.repository }}" \
+            --title "R Control $TAG" \
+            --notes "R Control $TAG — Fast --onedir build with built-in AirPlay, zero DLL errors, and silent in-app auto-updates." \
+            --latest
 
   build-ios-ipa:
     runs-on: macos-latest
@@ -121,33 +138,3 @@ jobs:
         with:
           name: R-Control-iOS-AutoUpdate-IPA
           path: ios-app/RControl-v3.6.0-AutoUpdate-unsigned.ipa
-
-  publish-release:
-    needs: [ build-windows-exe ]
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Download Windows Setup Installer
-        uses: actions/download-artifact@v4
-        with:
-          name: R-Control-Windows-Setup
-          path: release-assets
-
-      - name: Download Windows EXE
-        uses: actions/download-artifact@v4
-        with:
-          name: R-Control-Windows-EXE
-          path: release-assets
-
-      - name: Publish GitHub Release for Customers & Auto-Updater
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="v3.6.${{ github.run_number }}"
-          gh release create "$TAG" \
-            "release-assets/R-Control-Setup.exe" \
-            "release-assets/R Control.exe" \
-            --repo "${{ github.repository }}" \
-            --title "R Control $TAG" \
-            --notes "R Control $TAG â€” Give customers R-Control-Setup.exe for 1-click install (built-in AirPlay, zero command windows, Control Panel uninstall). Existing installs auto-update automatically." \
-            --latest

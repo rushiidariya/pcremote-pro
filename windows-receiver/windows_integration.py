@@ -378,6 +378,9 @@ def register_windows_uninstaller(version: str, icon_path: Path | None = None) ->
         return False, "Windows uninstall registration only applies on Windows"
     if not getattr(sys, "frozen", False):
         return False, "Skipped uninstall registration in non-frozen dev mode"
+    if (Path(sys.executable).resolve().parent / "unins000.exe").exists():
+        # Installed via R-Control-Setup.exe — Inno Setup already owns the Control Panel entry
+        return True, "Managed by Inno Setup uninstaller"
 
     try:
         import winreg
