@@ -49,7 +49,7 @@ def setup_logger() -> logging.Logger:
 def default_config() -> Dict[str, Any]:
     return {
         "app_name": "R Control",
-        "version": "3.5.0",
+        "version": "3.6.0",
         "device_id": str(uuid.uuid4()),
         "port": int(os.environ.get("RCONTROL_PORT", "8765")),
         "pin": os.environ.get("RCONTROL_PIN", f"{secrets.randbelow(900000) + 100000}"),

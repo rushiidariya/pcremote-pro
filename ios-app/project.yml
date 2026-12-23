@@ -14,7 +14,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.rcontrol.app
         PRODUCT_NAME: RControl
-        MARKETING_VERSION: "3.5.0"
+        MARKETING_VERSION: "3.6.0"
         CURRENT_PROJECT_VERSION: "8"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -24,7 +24,7 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: R Control
-        CFBundleShortVersionString: "3.5.0"
+        CFBundleShortVersionString: "3.6.0"
         CFBundleVersion: "8"
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

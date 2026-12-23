@@ -141,11 +141,7 @@ def main() -> None:
         get_live_mobile_dir()
     except Exception:
         pass
-    if getattr(sys, "frozen", False):
-        def _delayed_update() -> None:
-            time.sleep(5.0)
-            background_auto_update_check(runner)
-        threading.Thread(target=_delayed_update, daemon=True).start()
+    # Update notification & 1-click installer are shown directly inside the R Control desktop UI
 
     desktop_url = f"http://127.0.0.1:{port}/desktop"
     flyout_url = f"http://127.0.0.1:{port}/flyout"

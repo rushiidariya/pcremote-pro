@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
 GITHUB_REPO = "rushiidariya/pcremote-pro"
-FALLBACK_VERSION = "3.5.0"
+FALLBACK_VERSION = "3.6.0"
 
 
 def get_current_version() -> str:
@@ -79,10 +79,11 @@ def check_for_update(timeout: float = 8.0) -> Dict[str, Any]:
     asset_name = ""
     for asset in assets:
         name = str(asset.get("name") or "")
-        if name.lower().endswith(".exe"):
+        low = name.lower()
+        if low.endswith(".exe") and "setup" not in low and "installer" not in low:
             download_url = str(asset.get("browser_download_url") or "")
             asset_name = name
-            if "r control" in name.lower() or "rcontrol" in name.lower():
+            if "r control" in low or "rcontrol" in low:
                 break
 
     update_available = bool(download_url) and is_newer_version(latest, current)
@@ -132,30 +133,26 @@ def download_and_apply_update(
     except Exception as exc:
         return {"ok": False, "error": f"Download failed: {exc}"}
 
-    pid = os.getpid()
+    exe_name = current_exe.name
     bat_script = f"""@echo off
 setlocal
-set "PID={pid}"
 set "SRC={staged_exe}"
 set "DST={current_exe}"
-
-:waitloop
-tasklist /FI "PID eq %PID%" 2>NUL | find /I "%PID%" >NUL
-if "%ERRORLEVEL%"=="0" (
-    timeout /t 1 /nobreak >NUL
-    goto waitloop
-)
+timeout /t 1 /nobreak >NUL
+taskkill /F /IM "{exe_name}" >NUL 2>&1
 
 set /a tries=0
-:moveloop
-move /Y "%SRC%" "%DST%" >NUL 2>&1
+:copyloop
+copy /Y "%SRC%" "%DST%" >NUL 2>&1
 if "%ERRORLEVEL%"=="0" goto launch
+taskkill /F /IM "{exe_name}" >NUL 2>&1
 set /a tries+=1
-if %tries% GEQ 15 goto end
+if %tries% GEQ 20 goto end
 timeout /t 1 /nobreak >NUL
-goto moveloop
+goto copyloop
 
 :launch
+del /F /Q "%SRC%" >NUL 2>&1
 start "" "%DST%"
 
 :end

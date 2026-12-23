@@ -91,7 +91,9 @@
     $("remoteUrl").textContent = DATA.url;
     $("remotePin").textContent = DATA.pin;
     $("remoteClients").textContent = String(DATA.connected_clients || 0);
-    $("airplayPathInput").value = DATA.airplay_exe_path || "";
+    if ($("appVersionBadge") && DATA.version) $("appVersionBadge").textContent = "v" + DATA.version;
+    refreshAirplayStatus();
+    checkSoftwareUpdate(false);
     renderCalls();
     renderMessages();
     if (!DATA.first_run_completed) {
@@ -474,14 +476,117 @@
     b.addEventListener("click", () => api(`/api/desktop/windows-settings/${b.dataset.winSettings}`, { method: "POST" }));
   });
 
-  // AirPlay & Remote
-  $("btnSaveAirplayPath").addEventListener("click", async () => {
-    await api("/api/desktop/settings", { method: "POST", body: JSON.stringify({ airplay_exe_path: $("airplayPathInput").value }) });
-    toast("AirPlayServer path saved");
+
+  // In-App Software Version & 1-Click Update Installer
+  let PENDING_UPDATE_URL = "";
+  async function checkSoftwareUpdate(manual = false) {
+    try {
+      if (manual) toast("Checking for R Control updates…");
+      const info = await api("/api/desktop/update/check");
+      if ($("appVersionBadge") && info.current_version) {
+        $("appVersionBadge").textContent = "v" + info.current_version;
+      }
+      if (info.ok && info.update_available && info.download_url) {
+        PENDING_UPDATE_URL = info.download_url;
+        const banner = $("updateBanner");
+        if (banner) {
+          $("updateBannerTitle").textContent = `✨ Update Available: R Control v${info.latest_version}`;
+          $("updateBannerSub").textContent = `Installed: v${info.current_version} → Ready to install v${info.latest_version} automatically inside R Control.`;
+          banner.style.display = "flex";
+        }
+        if (DATA && Array.isArray(DATA.notifications) && !DATA.notifications.some((n) => n.id === "app-update-" + info.latest_version)) {
+          DATA.notifications.unshift({
+            id: "app-update-" + info.latest_version,
+            app: "R Control Update",
+            title: `Update v${info.latest_version} available`,
+            body: "Click 'Update & Install Now' at the top to install automatically.",
+            time: "Just now",
+            unread: true,
+          });
+          renderNotifications();
+        }
+      } else if (manual) {
+        toast(info.ok ? `You're up to date (v${info.current_version})` : `Update check failed: ${info.error || "offline"}`);
+      }
+    } catch (_) {
+      if (manual) toast("Could not reach update server");
+    }
+  }
+
+  $("btnCheckUpdatesNow")?.addEventListener("click", () => checkSoftwareUpdate(true));
+  $("btnDismissUpdate")?.addEventListener("click", () => {
+    if ($("updateBanner")) $("updateBanner").style.display = "none";
   });
-  $("btnLaunchAirplay").addEventListener("click", async () => {
-    const r = await api("/api/desktop/airplay/launch", { method: "POST", body: JSON.stringify({ exe_path: $("airplayPathInput").value }) });
+  $("btnInstallUpdateNow")?.addEventListener("click", async () => {
+    const btn = $("btnInstallUpdateNow");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "⏳ Downloading & Installing…";
+    }
+    toast("Downloading update… R Control will restart automatically.");
+    try {
+      const r = await api("/api/desktop/update/apply", {
+        method: "POST",
+        body: JSON.stringify({ download_url: PENDING_UPDATE_URL }),
+      });
+      if (r && r.ok === false) {
+        toast(r.error || "Update failed");
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "⬇ Update & Install Now";
+        }
+      }
+    } catch (_) {
+      // Expected when R Control.exe exits to swap itself and relaunch!
+    }
+  });
+
+
+  // Automatically check & install updates whenever laptop connects to the internet (and every 10 mins)
+  let autoUpdateTimer = null;
+  const origCheck = checkSoftwareUpdate;
+  checkSoftwareUpdate = async function(manual = false) {
+    await origCheck(manual);
+    if (!manual && PENDING_UPDATE_URL && navigator.onLine && !autoUpdateTimer) {
+      const sub = $("updateBannerSub");
+      if (sub) sub.textContent = "Internet connected — installing update automatically in 5 seconds (click Later to cancel)…";
+      autoUpdateTimer = setTimeout(() => {
+        autoUpdateTimer = null;
+        if (PENDING_UPDATE_URL && $("updateBanner") && $("updateBanner").style.display !== "none") {
+          $("btnInstallUpdateNow")?.click();
+        }
+      }, 5000);
+    }
+  };
+  $("btnDismissUpdate")?.addEventListener("click", () => {
+    if (autoUpdateTimer) { clearTimeout(autoUpdateTimer); autoUpdateTimer = null; }
+  });
+  window.addEventListener("online", () => checkSoftwareUpdate(false));
+  setInterval(() => { if (navigator.onLine) checkSoftwareUpdate(false); }, 600000);
+
+  // Built-in AirPlay & Bonjour (zero path setup)
+  async function refreshAirplayStatus() {
+    try {
+      const st = await api("/api/desktop/airplay/status");
+      const apBadge = $("badgeAirplayEngine");
+      const bjBadge = $("badgeBonjourStatus");
+      const bjBtn = $("btnInstallBonjour");
+      if (apBadge) apBadge.textContent = st.airplay_ready ? "AirPlay Engine: Ready (Built-In)" : "AirPlay Engine: Auto-Downloads on Start";
+      if (bjBadge) bjBadge.textContent = st.bonjour_installed ? `Bonjour Service: ${st.bonjour_status || "Running"}` : "Bonjour Service: Needs 1-Click Setup";
+      if (bjBtn) bjBtn.style.display = st.bonjour_installed ? "none" : "inline-flex";
+    } catch (_) {}
+  }
+  $("btnInstallBonjour")?.addEventListener("click", async () => {
+    toast("Starting Apple Bonjour setup…");
+    const r = await api("/api/desktop/airplay/bonjour", { method: "POST" });
+    toast(r.message || "Bonjour setup launched");
+    setTimeout(refreshAirplayStatus, 6000);
+  });
+  $("btnLaunchAirplay")?.addEventListener("click", async () => {
+    toast("Starting built-in AirPlay receiver…");
+    const r = await api("/api/desktop/airplay/launch", { method: "POST", body: JSON.stringify({}) });
     toast(r.message || "AirPlay status updated");
+    refreshAirplayStatus();
   });
   $("btnCopyUrl").addEventListener("click", () => {
     navigator.clipboard?.writeText($("remoteUrl").textContent);

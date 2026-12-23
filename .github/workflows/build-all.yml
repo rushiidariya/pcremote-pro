@@ -1,4 +1,4 @@
-name: Build & Publish R Control EXE & Auto-Updating iOS IPA (v3.5)
+name: Build & Publish R Control Setup Installer, EXE & iOS IPA (v3.6)
 
 on:
   push:
@@ -25,7 +25,7 @@ jobs:
         working-directory: windows-receiver
         shell: pwsh
         run: |
-          "3.5.${{ github.run_number }}" | Out-File -FilePath "build_version.txt" -Encoding ascii -NoNewline
+          "3.6.${{ github.run_number }}" | Out-File -FilePath "build_version.txt" -Encoding ascii -NoNewline
 
       - name: Install dependencies
         working-directory: windows-receiver
@@ -33,16 +33,52 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Bundle AirPlayServer for zero-setup iPhone Mirroring
+        working-directory: windows-receiver
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "airplay" | Out-Null
+          try {
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/xenos1337/AirPlayServer/releases/latest" -Headers @{ "User-Agent" = "R-Control-CI" }
+            $asset = $rel.assets | Where-Object { $_.name -match "Portable|x64|win" -and $_.name -match "\.(zip|exe)$" } | Select-Object -First 1
+            if ($asset) {
+              $dl = Join-Path $env:TEMP $asset.name
+              Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $dl
+              if ($asset.name -like "*.zip") {
+                Expand-Archive -Path $dl -DestinationPath "airplay" -Force
+              } else {
+                Copy-Item $dl "airplay\AirPlayServer.exe" -Force
+              }
+              Write-Host "Bundled AirPlayServer asset: $($asset.name)"
+            }
+          } catch {
+            Write-Host "Optional CI AirPlayServer fetch skipped (app will auto-fetch on demand): $_"
+          }
+
       - name: Build R Control.exe
         working-directory: windows-receiver
         run: |
           pyinstaller --noconfirm --onefile --windowed --icon "r_control.ico" --name "R Control" --add-data "static;static" --add-data "r_control.ico;." --add-data "build_version.txt;." --hidden-import "uvicorn.logging" --hidden-import "uvicorn.protocols.http.auto" --hidden-import "uvicorn.protocols.websockets.auto" --hidden-import "uvicorn.lifespan.on" --hidden-import "pystray._win32" r_control_app.py
+
+      - name: Build Professional Customer Installer (R-Control-Setup.exe)
+        working-directory: windows-receiver
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y }
+          & $iscc "/DMyAppVersion=3.6.${{ github.run_number }}" "installer.iss"
 
       - name: Upload Windows EXE artifact
         uses: actions/upload-artifact@v4
         with:
           name: R-Control-Windows-EXE
           path: windows-receiver/dist/R Control.exe
+
+      - name: Upload Windows Installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: R-Control-Windows-Setup
+          path: windows-receiver/dist/R-Control-Setup.exe
 
   build-ios-ipa:
     runs-on: macos-latest
@@ -78,19 +114,25 @@ jobs:
         run: |
           mkdir -p Payload
           cp -r build/Build/Products/Release-iphoneos/RControl.app Payload/
-          zip -r RControl-v3.5.0-AutoUpdate-unsigned.ipa Payload
+          zip -r RControl-v3.6.0-AutoUpdate-unsigned.ipa Payload
 
       - name: Upload iOS IPA artifact
         uses: actions/upload-artifact@v4
         with:
           name: R-Control-iOS-AutoUpdate-IPA
-          path: ios-app/RControl-v3.5.0-AutoUpdate-unsigned.ipa
+          path: ios-app/RControl-v3.6.0-AutoUpdate-unsigned.ipa
 
   publish-release:
     needs: [ build-windows-exe, build-ios-ipa ]
     runs-on: ubuntu-latest
 
     steps:
+      - name: Download Windows Setup Installer
+        uses: actions/download-artifact@v4
+        with:
+          name: R-Control-Windows-Setup
+          path: release-assets
+
       - name: Download Windows EXE
         uses: actions/download-artifact@v4
         with:
@@ -103,15 +145,16 @@ jobs:
           name: R-Control-iOS-AutoUpdate-IPA
           path: release-assets
 
-      - name: Publish GitHub Release for Auto-Updater
+      - name: Publish GitHub Release for Customers & Auto-Updater
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v3.5.${{ github.run_number }}"
+          TAG="v3.6.${{ github.run_number }}"
           gh release create "$TAG" \
+            "release-assets/R-Control-Setup.exe" \
             "release-assets/R Control.exe" \
-            "release-assets/RControl-v3.5.0-AutoUpdate-unsigned.ipa" \
+            "release-assets/RControl-v3.6.0-AutoUpdate-unsigned.ipa" \
             --repo "${{ github.repository }}" \
             --title "R Control $TAG" \
-            --notes "Automated build $TAG. Windows R Control.exe auto-updates automatically from this release." \
+            --notes "R Control $TAG — Give customers R-Control-Setup.exe for 1-click install (built-in AirPlay, zero command windows, Control Panel uninstall). Existing installs auto-update automatically." \
             --latest

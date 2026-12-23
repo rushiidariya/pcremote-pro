@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import platform
 import subprocess
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, 'CREATE_NO_WINDOW') else 0
 from typing import Any, Dict, Tuple
 
 try:
@@ -53,7 +54,7 @@ class SystemController:
         if not cmd:
             return False, f"Unknown power action: {action}"
         try:
-            subprocess.Popen(cmd)
+            subprocess.Popen(cmd, creationflags=NO_WINDOW)
             return True, f"Executed {action}"
         except Exception as exc:
             return False, str(exc)

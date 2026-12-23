@@ -12,7 +12,10 @@ from __future__ import annotations
 import os
 import platform
 import shutil
+import json
 import tempfile
+import urllib.request
+import zipfile
 import subprocess
 import sys
 from pathlib import Path
@@ -20,6 +23,7 @@ from typing import Tuple
 
 APP_NAME = "R Control"
 REG_VALUE_NAME = "RControl"
+NO_WINDOW_FLAGS = subprocess.CREATE_NO_WINDOW if platform.system() == "Windows" else 0
 
 
 def get_executable_path() -> str:
@@ -185,9 +189,10 @@ $s.Save()
 '''
     try:
         subprocess.run(
-            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
             check=True,
             capture_output=True,
+            creationflags=NO_WINDOW_FLAGS,
         )
         return True, f"Created shortcut: {lnk_path}"
     except Exception as exc:
@@ -235,15 +240,131 @@ def open_folder(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path)])
 
 
-def launch_airplay_server(exe_path: str) -> Tuple[bool, str]:
-    if not exe_path:
-        return False, "Set your AirPlayServer.exe path first (compiled from AirPlayServer-master)."
-    p = Path(exe_path)
-    if not p.exists():
-        return False, f"AirPlayServer executable not found: {exe_path}"
+def check_bonjour_status() -> dict:
+    """Silently check if Apple Bonjour Service is installed & running (zero command windows)."""
+    if platform.system() != "Windows":
+        return {"installed": False, "running": False, "status": "Not Windows"}
     try:
-        subprocess.Popen([str(p)], cwd=str(p.parent))
-        return True, f"Launched {p.name}"
+        res = subprocess.run(
+            ["sc", "query", "Bonjour Service"],
+            capture_output=True,
+            text=True,
+            creationflags=NO_WINDOW_FLAGS,
+            timeout=5,
+        )
+        out = (res.stdout or "") + (res.stderr or "")
+        if res.returncode != 0 or "1060" in out:
+            return {"installed": False, "running": False, "status": "Not installed"}
+        running = "RUNNING" in out.upper()
+        if not running:
+            subprocess.run(
+                ["sc", "start", "Bonjour Service"],
+                capture_output=True,
+                creationflags=NO_WINDOW_FLAGS,
+                timeout=5,
+            )
+            running = True
+        return {"installed": True, "running": running, "status": "Running" if running else "Stopped"}
+    except Exception as exc:
+        return {"installed": False, "running": False, "status": str(exc)}
+
+
+def install_bonjour_silent() -> Tuple[bool, str]:
+    """Download & launch Apple Bonjour Print Services installer cleanly for AirPlay discovery."""
+    if platform.system() != "Windows":
+        return False, "Only supported on Windows"
+    st = check_bonjour_status()
+    if st.get("installed"):
+        return True, "Bonjour Service is already installed and running."
+    try:
+        dl = Path(tempfile.gettempdir()) / "BonjourPSSetup.exe"
+        url = "https://download.info.apple.com/Mac_OS_X/061-8098.20100603.gBADC/BonjourPSSetup.exe"
+        req = urllib.request.Request(url, headers={"User-Agent": "R-Control/3.6"})
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            dl.write_bytes(resp.read())
+        subprocess.Popen([str(dl)], creationflags=NO_WINDOW_FLAGS)
+        return True, "Started Apple Bonjour setup — finish the quick wizard once for iPhone AirPlay discovery."
+    except Exception as exc:
+        return False, f"Could not auto-download Bonjour: {exc}"
+
+
+def auto_detect_airplay_exe(saved_path: str = "") -> Path | None:
+    """Automatically locate bundled or installed AirPlayServer.exe with zero user path entry."""
+    candidates: list[Path] = []
+    if saved_path:
+        candidates.append(Path(saved_path))
+    exe_dir = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent
+    appdata_ap = Path(os.environ.get("APPDATA", str(Path.home()))) / "RControl" / "airplay"
+    local_prog = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Programs" / "R Control" / "airplay"
+
+    for base in (exe_dir / "airplay", exe_dir, local_prog, appdata_ap):
+        candidates.append(base / "AirPlayServer.exe")
+        if base.exists():
+            for match in base.rglob("AirPlayServer.exe"):
+                candidates.append(match)
+                break
+
+    for c in candidates:
+        try:
+            if c.is_file():
+                return c.resolve()
+        except Exception:
+            pass
+    return None
+
+
+def ensure_airplay_receiver(saved_path: str = "") -> Tuple[Path | None, str]:
+    """Find built-in AirPlayServer.exe or silently download it once into %APPDATA%\RControl\airplay."""
+    found = auto_detect_airplay_exe(saved_path)
+    if found:
+        return found, "Built-in AirPlay receiver ready"
+
+    target_dir = Path(os.environ.get("APPDATA", str(Path.home()))) / "RControl" / "airplay"
+    target_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        req = urllib.request.Request(
+            "https://api.github.com/repos/xenos1337/AirPlayServer/releases/latest",
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "R-Control/3.6"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            rel = json.loads(resp.read().decode("utf-8"))
+        asset = None
+        for a in rel.get("assets") or []:
+            n = str(a.get("name") or "").lower()
+            if n.endswith(".zip") or n.endswith(".exe"):
+                asset = a
+                if "portable" in n or "x64" in n:
+                    break
+        if not asset:
+            return None, "AirPlay receiver asset not found on release"
+        dl = Path(tempfile.gettempdir()) / str(asset["name"])
+        dreq = urllib.request.Request(str(asset["browser_download_url"]), headers={"User-Agent": "R-Control/3.6"})
+        with urllib.request.urlopen(dreq, timeout=60) as resp:
+            dl.write_bytes(resp.read())
+        if dl.suffix.lower() == ".zip":
+            with zipfile.ZipFile(dl, "r") as zf:
+                zf.extractall(target_dir)
+        else:
+            shutil.copy2(dl, target_dir / "AirPlayServer.exe")
+        found = auto_detect_airplay_exe()
+        if found:
+            return found, "Downloaded AirPlay receiver automatically"
+        return None, "Downloaded package did not contain AirPlayServer.exe"
+    except Exception as exc:
+        return None, f"Auto-setup AirPlay failed: {exc}"
+
+
+def launch_airplay_server(exe_path: str = "") -> Tuple[bool, str]:
+    """Zero-setup AirPlay launcher: auto-detects/fetches AirPlayServer.exe, checks Bonjour, launches hidden."""
+    p, msg = ensure_airplay_receiver(exe_path)
+    if not p or not p.exists():
+        return False, msg
+    bonjour = check_bonjour_status()
+    try:
+        subprocess.Popen([str(p)], cwd=str(p.parent), creationflags=NO_WINDOW_FLAGS)
+        if not bonjour.get("installed"):
+            return True, "AirPlay started! Note: Install Bonjour once (click Fix Bonjour) if your iPhone doesn't see this PC."
+        return True, "AirPlay Mirroring is live — open Control Center → Screen Mirroring on your iPhone."
     except Exception as exc:
         return False, str(exc)
 

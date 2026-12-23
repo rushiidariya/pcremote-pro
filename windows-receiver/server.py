@@ -43,6 +43,9 @@ from updater import check_for_update, download_and_apply_update, get_current_ver
 from windows_integration import (
     create_desktop_shortcut,
     create_start_menu_shortcut,
+    auto_detect_airplay_exe,
+    check_bonjour_status,
+    install_bonjour_silent,
     launch_airplay_server,
     open_folder,
     open_windows_settings,
@@ -364,6 +367,24 @@ async def api_open_win_settings(section: str) -> Dict[str, Any]:
 async def api_open_share_folder() -> Dict[str, Any]:
     open_folder(share_dir())
     return {"ok": True}
+
+
+@app.get("/api/desktop/airplay/status")
+async def api_airplay_status() -> Dict[str, Any]:
+    found = auto_detect_airplay_exe(CONFIG.get("airplay_exe_path", ""))
+    bonjour = check_bonjour_status()
+    return {
+        "airplay_ready": found is not None,
+        "bonjour_installed": bool(bonjour.get("installed")),
+        "bonjour_running": bool(bonjour.get("running")),
+        "bonjour_status": bonjour.get("status", ""),
+    }
+
+
+@app.post("/api/desktop/airplay/bonjour")
+async def api_install_bonjour() -> Dict[str, Any]:
+    ok, msg = await asyncio.to_thread(install_bonjour_silent)
+    return {"ok": ok, "message": msg}
 
 
 @app.post("/api/desktop/airplay/launch")
