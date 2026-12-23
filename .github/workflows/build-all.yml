@@ -123,7 +123,7 @@ jobs:
           path: ios-app/RControl-v3.6.0-AutoUpdate-unsigned.ipa
 
   publish-release:
-    needs: [ build-windows-exe, build-ios-ipa ]
+    needs: [ build-windows-exe ]
     runs-on: ubuntu-latest
 
     steps:
@@ -139,12 +139,6 @@ jobs:
           name: R-Control-Windows-EXE
           path: release-assets
 
-      - name: Download iOS IPA
-        uses: actions/download-artifact@v4
-        with:
-          name: R-Control-iOS-AutoUpdate-IPA
-          path: release-assets
-
       - name: Publish GitHub Release for Customers & Auto-Updater
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -153,8 +147,7 @@ jobs:
           gh release create "$TAG" \
             "release-assets/R-Control-Setup.exe" \
             "release-assets/R Control.exe" \
-            "release-assets/RControl-v3.6.0-AutoUpdate-unsigned.ipa" \
             --repo "${{ github.repository }}" \
             --title "R Control $TAG" \
-            --notes "R Control $TAG — Give customers R-Control-Setup.exe for 1-click install (built-in AirPlay, zero command windows, Control Panel uninstall). Existing installs auto-update automatically." \
+            --notes "R Control $TAG â€” Give customers R-Control-Setup.exe for 1-click install (built-in AirPlay, zero command windows, Control Panel uninstall). Existing installs auto-update automatically." \
             --latest
