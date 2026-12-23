@@ -78,13 +78,102 @@ def set_autostart(enabled: bool) -> Tuple[bool, str]:
         return False, str(exc)
 
 
+
+def get_persistent_icon_path(icon_path: Path | None = None) -> Path | None:
+    """Copy r_control.ico out of PyInstaller's temporary _MEIPASS into permanent %APPDATA%\RControl."""
+    if platform.system() != "Windows":
+        return icon_path
+    appdata_dir = Path(os.environ.get("APPDATA", str(Path.home()))) / "RControl"
+    appdata_dir.mkdir(parents=True, exist_ok=True)
+    persisted = appdata_dir / "r_control.ico"
+    if icon_path and icon_path.exists():
+        try:
+            shutil.copy2(icon_path, persisted)
+        except Exception:
+            pass
+    return persisted if persisted.exists() else icon_path
+
+
+def set_windows_app_id(app_id: str = "com.rushiidariya.rcontrol") -> None:
+    """Set explicit AppUserModelID so Windows 11 Taskbar pins & displays R Control's Gold R icon."""
+    if platform.system() != "Windows":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
+    except Exception:
+        pass
+
+
+def apply_window_taskbar_icon(window_title: str, icon_path: Path | None) -> bool:
+    """Force Win32 WM_SETICON (small + big) on the pywebview window so Taskbar & titlebar show the Gold R icon."""
+    if platform.system() != "Windows":
+        return False
+    ico = get_persistent_icon_path(icon_path)
+    if not ico or not ico.exists():
+        return False
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        hwnd = user32.FindWindowW(None, window_title)
+        if not hwnd:
+            return False
+
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x00000010
+        LR_DEFAULTSIZE = 0x00000040
+        WM_SETICON = 0x0080
+        ICON_SMALL = 0
+        ICON_BIG = 1
+
+        hicon_big = user32.LoadImageW(0, str(ico), IMAGE_ICON, 48, 48, LR_LOADFROMFILE)
+        hicon_small = user32.LoadImageW(0, str(ico), IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+        if not hicon_big:
+            hicon_big = user32.LoadImageW(0, str(ico), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE)
+        if not hicon_small:
+            hicon_small = hicon_big
+
+        if hicon_big:
+            user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
+        if hicon_small:
+            user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
+        return bool(hicon_big or hicon_small)
+    except Exception:
+        return False
+
+
+def refresh_existing_shortcuts(icon_path: Path | None = None) -> None:
+    """Repair any existing Desktop/Start Menu shortcuts that pointed to an old temporary _MEIPASS icon."""
+    if platform.system() != "Windows":
+        return
+    desktop_lnk = Path.home() / "Desktop" / f"{APP_NAME}.lnk"
+    start_lnk = (
+        Path(os.environ.get("APPDATA", str(Path.home())))
+        / "Microsoft"
+        / "Windows"
+        / "Start Menu"
+        / "Programs"
+        / f"{APP_NAME}.lnk"
+    )
+    if desktop_lnk.exists():
+        create_desktop_shortcut(icon_path)
+    if start_lnk.exists():
+        create_start_menu_shortcut(icon_path)
+
 def _create_windows_lnk(lnk_path: Path, icon_path: Path | None = None) -> Tuple[bool, str]:
     if platform.system() != "Windows":
         return False, "Shortcuts can only be created on Windows"
     target = sys.executable if getattr(sys, "frozen", False) else sys.executable
     args = "" if getattr(sys, "frozen", False) else f'"{Path(__file__).resolve().parent / "r_control_app.py"}"'
     workdir = str(Path(target).parent)
-    icon_line = f'$s.IconLocation = "{icon_path}"' if icon_path and icon_path.exists() else ""
+    persisted_ico = get_persistent_icon_path(icon_path)
+    if persisted_ico and persisted_ico.exists():
+        icon_line = f'$s.IconLocation = "{persisted_ico},0"'
+    elif getattr(sys, "frozen", False):
+        icon_line = f'$s.IconLocation = "{target},0"'
+    else:
+        icon_line = ""
     ps_script = f'''
 $ws = New-Object -ComObject WScript.Shell
 $s = $ws.CreateShortcut("{lnk_path}")

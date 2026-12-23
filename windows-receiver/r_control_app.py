@@ -36,7 +36,16 @@ from PIL import Image
 from config import LOG_FILE, setup_logger
 from server import CONFIG, ICON_PATH, STATIC_DIR, app, get_live_mobile_dir, share_dir
 from updater import check_for_update, download_and_apply_update, get_current_version
-from windows_integration import open_folder, register_windows_uninstaller, run_windows_uninstall, set_autostart
+from windows_integration import (
+    apply_window_taskbar_icon,
+    get_persistent_icon_path,
+    open_folder,
+    refresh_existing_shortcuts,
+    register_windows_uninstaller,
+    run_windows_uninstall,
+    set_autostart,
+    set_windows_app_id,
+)
 
 logger = setup_logger()
 
@@ -112,8 +121,11 @@ def main() -> None:
         run_windows_uninstall(quiet="--quiet" in sys.argv)
         return
 
-    # Register in Windows Control Panel (Programs and Features) & Settings -> Installed Apps
-    register_windows_uninstaller(get_current_version(), ICON_PATH)
+    # Ensure Taskbar AppUserModelID, persistent Gold R icon, shortcuts, and Control Panel Uninstall entry
+    set_windows_app_id()
+    persisted_icon = get_persistent_icon_path(ICON_PATH)
+    register_windows_uninstaller(get_current_version(), persisted_icon)
+    refresh_existing_shortcuts(persisted_icon)
 
     # Ensure startup matches saved preference
     if CONFIG.get("settings", {}).get("general", {}).get("start_on_signin", True):
@@ -236,7 +248,14 @@ def main() -> None:
             return False
 
         main_window.events.closing += on_closing
+        def _apply_icons_when_ready() -> None:
+            for _ in range(25):
+                if apply_window_taskbar_icon("R Control", persisted_icon):
+                    break
+                time.sleep(0.25)
+
         threading.Thread(target=start_tray, daemon=True).start()
+        threading.Thread(target=_apply_icons_when_ready, daemon=True).start()
         webview.start(gui="edgechromium")
     except Exception as exc:
         logger.exception("WebView2 failed (%s), opening in default browser", exc)
