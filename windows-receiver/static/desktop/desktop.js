@@ -93,6 +93,7 @@
     $("remoteClients").textContent = String(DATA.connected_clients || 0);
     if ($("appVersionBadge") && DATA.version) $("appVersionBadge").textContent = "v" + DATA.version;
     refreshAirplayStatus();
+    refreshSshStatus();
     checkSoftwareUpdate(false);
     renderCalls();
     renderMessages();
@@ -587,6 +588,34 @@
     const r = await api("/api/desktop/airplay/launch", { method: "POST", body: JSON.stringify({}) });
     toast(r.message || "AirPlay status updated");
     refreshAirplayStatus();
+    refreshSshStatus();
+  });
+  // SSH server (localhost-only API)
+  let SSH = null;
+  function renderSsh(st) {
+    SSH = st;
+    if ($("sshStatus")) $("sshStatus").textContent = !st.available ? "Unavailable in this build" : st.running ? `On (port ${st.port})` : "Off";
+    if ($("sshConnect")) $("sshConnect").textContent = st.connect_command || "--";
+    if ($("sshUser")) $("sshUser").textContent = st.username || "--";
+    if ($("sshPassword")) $("sshPassword").textContent = st.password || "------";
+    if ($("btnSshToggle")) $("btnSshToggle").textContent = st.running ? "Turn Off SSH" : "Turn On SSH";
+  }
+  async function refreshSshStatus() {
+    try { renderSsh(await api("/api/desktop/ssh/status")); } catch (_) {}
+  }
+  $("btnSshToggle")?.addEventListener("click", async () => {
+    const r = await api(SSH?.running ? "/api/desktop/ssh/disable" : "/api/desktop/ssh/enable", { method: "POST" });
+    renderSsh(r);
+    toast(r.message || (r.running ? "SSH on" : "SSH off"));
+  });
+  $("btnSshCopy")?.addEventListener("click", () => {
+    navigator.clipboard?.writeText($("sshConnect").textContent);
+    toast("Copied SSH command");
+  });
+  $("btnSshNewPassword")?.addEventListener("click", async () => {
+    const r = await api("/api/desktop/ssh/regenerate-password", { method: "POST" });
+    renderSsh(r);
+    toast("New SSH password generated");
   });
   $("btnCopyUrl").addEventListener("click", () => {
     navigator.clipboard?.writeText($("remoteUrl").textContent);

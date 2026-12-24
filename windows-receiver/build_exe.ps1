@@ -25,6 +25,8 @@ pyinstaller `
     --hidden-import "uvicorn.protocols.websockets.auto" `
     --hidden-import "uvicorn.lifespan.on" `
     --hidden-import "pystray._win32" `
+    --hidden-import "paramiko" `
+    --collect-submodules "paramiko" `
     r_control_app.py
 
 Write-Host ""

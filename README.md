@@ -10,3 +10,10 @@
 ## Build & Run
 1. **Local Windows Build:** Unzip `r-control-v3.0.zip`, open `windows-receiver/`, and double-click **`build_exe.bat`** to generate `dist\R Control.exe`.
 2. **GitHub Actions Cloud Build:** Copy these files into your `rushiidariya/pcremote-pro` repo and push (`git add . && git commit -m "R Control v3.0" && git push`). Download **`R-Control-Windows-EXE`** and **`R-Control-iOS-IPA`** from the **Actions** tab.
+
+## SSH Server (built-in)
+R Control includes an embedded SSH server (paramiko) — no Windows OpenSSH install or admin rights needed. It is **off by default**.
+1. Open R Control on the PC → **PC Remote** view → **SSH Server** card → **Turn On SSH**.
+2. Connect from any device on the same Wi-Fi using the command shown there, e.g. `ssh <username>@<pc-ip> -p 2222`, with the password shown in the card (regenerable).
+3. You get a PowerShell shell; SFTP file access to your home folder works on the same port. Optional public-key auth: add keys to `%APPDATA%\RControl\authorized_keys`.
+4. Turn it off from the same card when done. If Windows Firewall blocks it, run `windows-receiver/install_firewall_rule.ps1` once as Administrator (Private networks only).

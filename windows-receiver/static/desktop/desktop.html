@@ -241,6 +241,22 @@
               </div>
             </div>
             <div class="glass-panel card-pad">
+              <h2>SSH Server</h2>
+              <p class="muted">Terminal access to this PC from your phone/laptop on the same Wi-Fi. Off by default — turn it on only when you need it.</p>
+              <div class="pair-box glass-sub">
+                <div><span class="muted">Status</span><strong id="sshStatus">Checking…</strong></div>
+                <div><span class="muted">Connect</span><strong id="sshConnect">--</strong></div>
+                <div><span class="muted">Username</span><strong id="sshUser">--</strong></div>
+                <div><span class="muted">Password</span><strong class="gold-text" id="sshPassword">------</strong></div>
+              </div>
+              <div class="btn-row">
+                <button class="gold-btn" id="btnSshToggle">Turn On SSH</button>
+                <button class="glass-btn" id="btnSshCopy">Copy Connect Command</button>
+                <button class="glass-btn" id="btnSshNewPassword">Regenerate Password</button>
+              </div>
+              <p class="muted">SFTP file access (home folder) works on the same port. Public keys: put them in %APPDATA%\RControl\authorized_keys.</p>
+            </div>
+            <div class="glass-panel card-pad">
               <h2>PC Remote Features Active</h2>
               <ul class="feature-bullets">
                 <li>Multi-touch Trackpad, Keyboard &amp; Windows Shortcuts</li>
