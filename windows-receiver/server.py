@@ -22,6 +22,7 @@ from typing import Any, Dict, List
 
 from fastapi import (
     Body,
+    Request,
     FastAPI,
     File,
     HTTPException,
@@ -34,7 +35,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from config import load_config, regenerate_pin, save_config, setup_logger
+from config import APP_DATA_DIR, load_config, regenerate_pin, save_config, setup_logger
+from ssh_server import SSHServerManager
 from discovery import DiscoveryBroadcaster
 from input_controller import InputController
 from screen_stream import ScreenStreamer
@@ -72,6 +74,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+ssh_manager = SSHServerManager(CONFIG, APP_DATA_DIR, save_config, logger)
+ssh_manager.maybe_autostart()  # only if user previously enabled SSH
 
 inputs = InputController()
 screen = ScreenStreamer()
@@ -312,6 +317,43 @@ async def update_settings(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]
 async def api_regen_pin() -> Dict[str, Any]:
     new_pin = regenerate_pin(CONFIG)
     return {"ok": True, "pin": new_pin}
+
+
+# ---------- SSH SERVER (desktop UI only, localhost-only) ----------
+# Unlike other desktop endpoints, SSH controls expose a shell password, so
+# they refuse any non-localhost caller even on the LAN.
+
+def _require_localhost(request: Request) -> None:
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(status_code=403, detail="SSH settings are local-only")
+
+
+@app.get("/api/desktop/ssh/status")
+async def api_ssh_status(request: Request) -> Dict[str, Any]:
+    _require_localhost(request)
+    return ssh_manager.status(get_local_ip())
+
+
+@app.post("/api/desktop/ssh/enable")
+async def api_ssh_enable(request: Request) -> Dict[str, Any]:
+    _require_localhost(request)
+    result = await asyncio.to_thread(ssh_manager.start)
+    return {**result, **ssh_manager.status(get_local_ip())}
+
+
+@app.post("/api/desktop/ssh/disable")
+async def api_ssh_disable(request: Request) -> Dict[str, Any]:
+    _require_localhost(request)
+    result = ssh_manager.stop()
+    return {**result, **ssh_manager.status(get_local_ip())}
+
+
+@app.post("/api/desktop/ssh/regenerate-password")
+async def api_ssh_regen_password(request: Request) -> Dict[str, Any]:
+    _require_localhost(request)
+    ssh_manager.regenerate_password()
+    return {"ok": True, **ssh_manager.status(get_local_ip())}
 
 
 @app.post("/api/desktop/devices/add")

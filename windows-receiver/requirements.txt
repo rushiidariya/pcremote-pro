@@ -9,3 +9,4 @@ qrcode>=8.0
 pystray>=0.19.5
 pywebview>=5.3
 pyinstaller>=6.11.0
+paramiko>=3.4.0

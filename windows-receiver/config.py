@@ -56,6 +56,12 @@ def default_config() -> Dict[str, Any]:
         "share_dir": str(Path.home() / "Downloads" / "RControl"),
         "photos_dir": str(Path.home() / "Pictures"),
         "airplay_exe_path": "",
+        "ssh": {
+            "enabled": False,  # off by default; toggle in desktop UI
+            "port": 2222,
+            "username": "",  # blank = Windows username
+            "password": "",  # generated on first use, shown in desktop UI only
+        },
         "first_run_completed": False,
         "active_device_id": "iphone-primary",
         "devices": [
