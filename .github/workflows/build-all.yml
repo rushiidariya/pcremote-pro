@@ -58,7 +58,7 @@ jobs:
       - name: Build R Control (--onedir for instant startup & zero DLL errors)
         working-directory: windows-receiver
         run: |
-          pyinstaller --noconfirm --onedir --windowed --icon "r_control.ico" --name "R Control" --add-data "static;static" --add-data "r_control.ico;." --add-data "build_version.txt;." --hidden-import "uvicorn.logging" --hidden-import "uvicorn.protocols.http.auto" --hidden-import "uvicorn.protocols.websockets.auto" --hidden-import "uvicorn.lifespan.on" --hidden-import "pystray._win32" r_control_app.py
+          pyinstaller --noconfirm --onedir --windowed --icon "r_control.ico" --name "R Control" --add-data "static;static" --add-data "r_control.ico;." --add-data "build_version.txt;." --hidden-import "uvicorn.logging" --hidden-import "uvicorn.protocols.http.auto" --hidden-import "uvicorn.protocols.websockets.auto" --hidden-import "uvicorn.lifespan.on" --hidden-import "pystray._win32" --hidden-import "paramiko" --collect-submodules "paramiko" r_control_app.py
 
       - name: Build Professional Customer Installer (R-Control-Setup.exe)
         working-directory: windows-receiver
