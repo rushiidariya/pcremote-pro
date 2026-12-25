@@ -59,3 +59,68 @@ Laptop side (localhost only): `GET/POST /api/desktop/account[/setup|/smtp]`,
 Approved tokens work everywhere the PIN worked (`?pin=<token>`).
 
 Tests: `cd windows-receiver && python -m unittest discover -s tests -v`
+
+## Android auto-update (GitHub Releases, like Windows/iPhone)
+
+The Android app updates itself from the same GitHub Releases as Windows:
+
+1. **Check:** on every launch (quiet) and via the **Update check** button on
+   the login screen / **Update** button in the remote bar (reports either
+   way). It reads
+   `https://api.github.com/repos/rushiidariya/pcremote-pro/releases/latest`.
+2. **Version convention (one version everywhere):** release tag `vX.Y.Z` →
+   Android `versionName X.Y.Z`, `versionCode X*10000+Y*100+Z`, APK asset
+   named **`R-Control-Android-vX.Y.Z.apk`** attached to that release. The
+   asset-name version is compared with the installed version; a release
+   with no APK asset (Windows/iOS-only, like v3.6.14 today) is handled
+   gracefully — no prompt, manual check explains it.
+3. **Prompt:** if a newer APK exists, the app shows an R-style dialog
+   (version, size, release notes) — *Update kar* / *Pachhi*. Nothing
+   downloads without tapping Update.
+4. **Download + verify:** only from
+   `https://github.com/rushiidariya/pcremote-pro/releases/download/<tag>/R-Control-Android-vX.Y.Z.apk`
+   (hardcoded allowlist; redirect hops must stay HTTPS on GitHub's own
+   download hosts; 100 MB cap). Downloaded bytes must match the asset size
+   and, when GitHub provides it, the asset's SHA-256 digest (a malformed
+   digest fails closed). The APK's package name must be
+   `com.rcontrol.android` and its versionCode newer than installed,
+   whatever the file name claims.
+5. **Install:** handed to Android's PackageInstaller. **No silent install**
+   — Android always shows its own confirmation, and the user must allow
+   "install unknown apps" for R Control once (the app deep-links to that
+   Settings page if needed).
+
+### Making releases carry the APK
+
+Copy `docs/android-apk-workflow.yml` to `.github/workflows/android-apk.yml`
+once (Muse's GitHub App has no workflows permission). After that, every
+published release automatically gets `R-Control-Android-vX.Y.Z.apk`
+attached, versioned from the tag. A manual workflow run with a
+`release_tag` input attaches the APK to an existing release instead.
+
+### Release keystore (required for seamless updates)
+
+Android only updates an app in place if the new APK is signed with the
+**same key** as the installed one. Today's APK is debug-signed, and CI
+debug keys are generated fresh per run — so debug APKs install fresh but
+can never auto-update over each other. One-time fix:
+
+1. Generate a release keystore (on your own machine; pick strong passwords
+   and **back the file + passwords up** — losing them means users must
+   uninstall/reinstall to ever update again):
+   ```
+   keytool -genkeypair -v -keystore rcontrol-release.keystore -alias rcontrol -keyalg RSA -keysize 2048 -validity 10000
+   ```
+2. Base64-encode it: `base64 -w0 rcontrol-release.keystore` (macOS/Linux)
+   or `[Convert]::ToBase64String([IO.File]::ReadAllBytes("rcontrol-release.keystore"))`
+   (PowerShell).
+3. In GitHub repo → Settings → Secrets and variables → Actions, add:
+   `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+   `ANDROID_KEY_ALIAS` (`rcontrol`), `ANDROID_KEY_PASSWORD`.
+   **Never commit the keystore or passwords to the repo.**
+4. The workflow then builds a release-signed APK automatically (without
+   the secrets it warns and falls back to debug-signed).
+5. **One-time transition:** the first release-signed APK cannot update over
+   the debug-signed install (different key) — uninstall the old app,
+   install the release-signed one, and pair again (email login + laptop
+   approval). Every update after that is seamless.

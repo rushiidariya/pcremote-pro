@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Auto-update: lets the app ask Android to install a downloaded APK.
+         The user still confirms every install in the system installer and
+         must allow "install unknown apps" for R Control once. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application
         android:label="R Control"
         android:usesCleartextTraffic="true"
@@ -14,5 +18,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- PackageInstaller result for auto-update; not exported, the
+             PendingIntent created by Updater delivers the result. -->
+        <receiver android:name=".UpdateInstallReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="com.rcontrol.android.UPDATE_INSTALL_RESULT" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

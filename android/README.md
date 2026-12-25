@@ -25,3 +25,17 @@ No Android Studio needed. Either:
    automatically and opens R Control. The device token is stored encrypted
    with the Android Keystore; removing the device on the laptop
    (`remove device <id>`) revokes it instantly.
+
+## Auto-update
+The app checks GitHub Releases on launch (quiet) and via **Update check**
+(login screen) / **Update** (remote bar). It only offers an update when the
+latest release carries a newer `R-Control-Android-vX.Y.Z.apk` asset —
+versionName matches the release tag (e.g. v3.6.15 → 3.6.15, versionCode
+30615). Downloads are allowlisted to this repo's release URLs, verified by
+size + SHA-256 digest + package/version check, and installed through
+Android's own installer confirmation (never silent; allow "install unknown
+apps" for R Control once). Releases get the APK attached automatically once
+`docs/android-apk-workflow.yml` is copied to `.github/workflows/`, and
+seamless updates need the release keystore secrets — full details in
+`docs/email-login.md` ("Android auto-update" / "Release keystore").
+Pure-logic checks: `kotlinc app/src/main/java/com/rcontrol/android/UpdateLogic.kt tools/UpdateLogicCheck.kt -include-runtime -d /tmp/check.jar && java -jar /tmp/check.jar`

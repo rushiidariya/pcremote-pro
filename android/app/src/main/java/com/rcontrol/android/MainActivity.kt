@@ -45,6 +45,9 @@ class MainActivity : Activity() {
         val host = prefs.getString("host", "") ?: ""
         val token = loadToken()
         if (host.isNotBlank() && token.isNotBlank()) showRemote(host, token) else showLogin()
+        // Quiet auto-update check on launch (GitHub Releases, like Windows):
+        // only speaks up when a newer Android APK is actually attached.
+        Updater.checkAndPrompt(this, manual = false)
     }
 
     // ---------- login screen (programmatic, no extra dependencies) ----------
@@ -156,6 +159,10 @@ class MainActivity : Activity() {
         })
         status = TextView(this).apply { textSize = 15f }
         root.addView(status)
+        root.addView(Button(this).apply {
+            text = "Update check (v${Updater.currentVersion(this@MainActivity)})"
+            setOnClickListener { Updater.checkAndPrompt(this@MainActivity, manual = true) }
+        })
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
@@ -199,6 +206,10 @@ class MainActivity : Activity() {
         }
         bar.addView(TextView(this).apply { text = "  R Control 💧  $host"; textSize = 13f },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        bar.addView(Button(this).apply {
+            text = "Update"
+            setOnClickListener { Updater.checkAndPrompt(this@MainActivity, manual = true) }
+        })
         bar.addView(Button(this).apply {
             text = "Logout"
             setOnClickListener {
