@@ -13,7 +13,19 @@
 
 ## SSH Server (built-in)
 R Control includes an embedded SSH server (paramiko) — no Windows OpenSSH install or admin rights needed. It is **off by default**.
-1. Open R Control on the PC → **PC Remote** view → **SSH Server** card → **Turn On SSH**.
+1. Click the water drop and type `ssh on` (or open the legacy UI → **PC Remote** view → **SSH Server** card → **Turn On SSH**).
 2. Connect from any device on the same Wi-Fi using the command shown there, e.g. `ssh <username>@<pc-ip> -p 2222`, with the password shown in the card (regenerable).
 3. You get a PowerShell shell; SFTP file access to your home folder works on the same port. Optional public-key auth: add keys to `%APPDATA%\RControl\authorized_keys`.
-4. Turn it off from the same card when done. If Windows Firewall blocks it, run `windows-receiver/install_firewall_rule.ps1` once as Administrator (Private networks only).
+4. Turn it off with `ssh off` in the bar (or the same card) when done. If Windows Firewall blocks it, run `windows-receiver/install_firewall_rule.ps1` once as Administrator (Private networks only).
+
+## R Water Drop UI
+R Control now opens only as a small floating round water drop (no full window, no buttons). Click the drop for the search bar; everything happens through the bar:
+- `full screen` — full view; `floating` — back to the drop
+- `ssh on` / `ssh off` / `ssh status` — built-in SSH server (below)
+- `pairing` — pairing PIN + QR (legacy window); `update check` / `update kar`
+- `wallpaper badal` — change the drop background; `default wallpaper` resets it
+- `legacy` — previous full GUI (PC Remote, settings, photos, AirPlay, SSH card); also in the tray menu
+- `close the water drop` — hides the drop; **Ctrl+Space** (or tray → Show Water Drop) brings it back
+- Drag the drop to move it. Outside click closes the bar back to the drop.
+
+Security: the desktop API (`/api/desktop/*` — PIN, SSH, settings, updater) only answers localhost callers; the updater only downloads installers from this repo's own GitHub releases; file uploads are capped at 1 GiB.

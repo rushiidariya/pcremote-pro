@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
@@ -98,6 +99,31 @@ def check_for_update(timeout: float = 8.0) -> Dict[str, Any]:
     }
 
 
+def is_trusted_update_url(url: str) -> bool:
+    """Only our own GitHub release assets may be downloaded and run.
+
+    check_for_update() resolves browser_download_url from the GitHub API
+    for rushiidariya/pcremote-pro; anything else (other host, other repo,
+    plain http) is refused here as a second line of defence, because the
+    downloaded installer is executed silently.
+    """
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except Exception:
+        return False
+    if parsed.scheme != "https":
+        return False
+    if parsed.hostname == "github.com":
+        return parsed.path.startswith(f"/{GITHUB_REPO}/releases/download/")
+    # GitHub redirects release downloads to this asset host; the API's
+    # browser_download_url itself is on github.com, so this is only for
+    # completeness if GitHub ever returns the CDN URL directly.
+    return parsed.hostname in (
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    )
+
+
 def download_and_apply_update(
     download_url: str,
     on_before_exit: Optional[Callable[[], None]] = None,
@@ -106,6 +132,8 @@ def download_and_apply_update(
         return {"ok": False, "error": "Auto-update only runs in installed R Control."}
     if not download_url:
         return {"ok": False, "error": "No installer URL found in GitHub Release."}
+    if not is_trusted_update_url(download_url):
+        return {"ok": False, "error": "Refused untrusted update URL."}
 
     staged_setup = Path(tempfile.gettempdir()) / "R-Control-Setup-Update.exe"
     try:
