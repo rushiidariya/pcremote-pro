@@ -6,6 +6,15 @@
          The user still confirms every install in the system installer and
          must allow "install unknown apps" for R Control once. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Phone control agent (laptop -> this phone). All capabilities are
+         default OFF, double-gated (laptop + phone toggles) and need the
+         user's own Android consent; see docs/phone-watch-control.md. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FLASHLIGHT" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <application
         android:label="R Control"
         android:usesCleartextTraffic="true"
@@ -25,5 +34,31 @@
                 <action android:name="com.rcontrol.android.UPDATE_INSTALL_RESULT" />
             </intent-filter>
         </receiver>
+        <!-- Phone control setup screen + agent. Agent is started by hand
+             only, shows a persistent notification, never auto-starts. -->
+        <activity android:name=".remote.RemoteActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name=".remote.AgentService" android:exported="false"
+            android:foregroundServiceType="dataSync|mediaProjection" />
+        <!-- Input injection; user enables by hand in Accessibility settings. -->
+        <service android:name=".remote.RControlAccessibilityService"
+            android:exported="true"
+            android:label="R Control phone control"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+        <!-- Notification read/reply; user enables in Notification access. -->
+        <service android:name=".remote.RControlNotificationListener"
+            android:exported="false"
+            android:label="R Control phone control"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R Control — Phone 💧</title>
+<style>
+ body{font-family:system-ui,sans-serif;background:#101418;color:#eee;margin:16px}
+ h1{font-size:20px} button{padding:8px 12px;margin:3px;border-radius:10px;border:1px solid #444;background:#1c232b;color:#eee;cursor:pointer}
+ button.on{background:#14532d} button.kill{background:#7f1d1d}
+ #screen{max-width:380px;width:100%;border:2px solid #333;border-radius:18px;background:#000;touch-action:none}
+ .row{display:flex;gap:18px;flex-wrap:wrap} #log{white-space:pre-wrap;font-size:13px;color:#9fd}
+ input{padding:8px;border-radius:8px;border:1px solid #444;background:#1c232b;color:#eee}
+</style></head><body>
+<h1>R Control — Phone control 💧 <small>(laptop only)</small></h1>
+<p>Badhu default OFF chhe bhai. Capability on kar, phone par pan on + permission aap,
+pachhi j control thase. <b>Kill switch</b> = badhu bandh, tarat.</p>
+<div id="toggles"></div>
+<button class="kill" onclick="kill()">🛑 KILL SWITCH — badhu bandh</button>
+<div class="row">
+ <div>
+  <img id="screen" alt="Phone screen (screen on kari ne Start kar)">
+  <div>
+   <button onclick="cmd('screen_start')">▶ Screen start</button>
+   <button onclick="cmd('screen_stop')">⏹ Screen stop</button>
+   <button onclick="cmd('screenshot')">📸 Screenshot</button>
+  </div>
+  <div>
+   <button onclick="cmd('global',{action:'back'})">◀ Back</button>
+   <button onclick="cmd('global',{action:'home'})">⌂ Home</button>
+   <button onclick="cmd('global',{action:'recents'})">▦ Recents</button>
+   <button onclick="cmd('lock_phone')">🔒 Lock</button>
+   <button onclick="cmd('find_phone')">🔔 Find (ring)</button>
+   <button onclick="cmd('ring_stop')">🔕 Ring stop</button>
+  </div>
+  <div><input id="text" placeholder="Phone ma type karvanu text" size="28">
+   <button onclick="cmd('text',{text:document.getElementById('text').value})">Type kar</button></div>
+  <div>
+   <button onclick="cmd('device_info')">📱 Device info</button>
+   <button onclick="cmd('notif_list')">🔔 Notifications</button>
+   <button onclick="cmd('clipboard_get')">📋 Clipboard joi le</button>
+   <button onclick="cmd('file_list')">🗂 Files</button>
+  </div>
+ </div>
+ <div><h3>Status</h3><div id="status">…</div><h3>Result / events</h3><div id="log"></div></div>
+</div>
+<script>
+const CAPS=["screen","input","notifications","files","clipboard","device"];
+let toggles={};
+async function api(path,body){const r=await fetch(path,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail||r.status);return j;}
+function log(m){document.getElementById("log").textContent=m+"\n"+document.getElementById("log").textContent.slice(0,3000);}
+async function refresh(){try{const s=await api("/api/desktop/phone/status");toggles=s.toggles;
+ document.getElementById("toggles").innerHTML=CAPS.map(c=>
+  `<button class="${toggles[c]?"on":""}" onclick="toggle('${c}')">${toggles[c]?"🟢":"⚪"} ${c}</button>`).join("")
+  +`<button class="${s.watch_approve?"on":""}" onclick="toggle('watch_approve')">${s.watch_approve?"🟢":"⚪"} watch approve</button>`;
+ document.getElementById("status").textContent=s.agents.length?
+  s.agents.map(a=>`${a.name} (${a.platform}) battery ${a.battery??"?"}% queued ${a.queued}`).join("\n")
+  :"Phone agent connected nathi bhai. Flip 5 par R Control kholi ne Phone control → Start kar.";
+ if(s.events&&s.events.length)log(s.events.slice(-3).map(e=>e.kind+": "+JSON.stringify(e.data).slice(0,160)).join("\n"));
+}catch(e){log(""+e);}}
+async function toggle(c){const on=c==="watch_approve"?!(await api("/api/desktop/phone/status")).watch_approve:!toggles[c];
+ if(c==="watch_approve"&&on&&!confirm("Watch thi login approve karva devu? Default laptop-only safe chhe bhai."))return;
+ await api("/api/desktop/phone/toggle",{capability:c,on});refresh();}
+async function kill(){await api("/api/desktop/phone/kill",{});log("🛑 Kill switch: badhu OFF");refresh();}
+async function cmd(type,params={}){try{const r=await api("/api/desktop/phone/command",{type,params});
+ log("→ "+type+" ("+r.command_id+")");pollResult(r.command_id);}catch(e){log("😅 "+e.message);}}
+async function pollResult(id){for(let i=0;i<30;i++){await new Promise(r=>setTimeout(r,1000));
+ const r=await fetch("/api/desktop/phone/result/"+id);if(r.status===200){const j=await r.json();
+  log((j.ok?"✅ ":"❌ ")+JSON.stringify(j.data||j.error||j).slice(0,600));return;}}log("⏳ result haji nathi aavyu");}
+const img=document.getElementById("screen");let down=null;
+img.addEventListener("pointerdown",e=>{down=[e.offsetX/img.clientWidth,e.offsetY/img.clientHeight,Date.now()];});
+img.addEventListener("pointerup",e=>{if(!down)return;const x=e.offsetX/img.clientWidth,y=e.offsetY/img.clientHeight;
+ const dx=x-down[0],dy=y-down[1];
+ if(Math.hypot(dx,dy)>0.04)cmd("swipe",{x1:down[0],y1:down[1],x2:x,y2:y,duration_ms:300});
+ else if(Date.now()-down[2]>500)cmd("long_press",{x,y});
+ else cmd("tap",{x,y});down=null;});
+setInterval(()=>{if(toggles.screen)img.src="/api/desktop/phone/frame.jpg?t="+Date.now();},700);
+setInterval(refresh,4000);refresh();
+</script></body></html>

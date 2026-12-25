@@ -32,6 +32,21 @@ manual check, verified download, Android installer confirmation — never
 silent; release-keystore secrets needed for seamless updates, see
 `docs/email-login.md`).
 
+## Phone Control (laptop → Android) + Wear OS Watch
+The laptop can control the approved Android phone (Flip 5): live screen,
+tap/swipe/type, notifications read/reply, files, clipboard, device
+info/find-ring/lock. Everything is **default OFF** and double-gated
+(laptop R-bar toggle + phone toggle + Android consent dialogs), the agent
+shows a persistent notification, and `phone kill` stops everything
+instantly. Only email-login approved devices work — the legacy PIN is
+refused here. R bar: `phone status`, `phone screen on`, `phone open`
+(viewer page), `phone kill`, `watch message <text>`.
+The Galaxy Watch 4 gets its own Wear OS app (`wear/`): R notifications,
+attendance location, status, voice commands to R (safe allowlist), and
+login approval only if you enable `phone watch approve on` (default OFF).
+Design, security notes and exact Flip 5 / Watch 4 install steps:
+`docs/phone-watch-control.md`.
+
 ## SSH Server (built-in)
 R Control includes an embedded SSH server (paramiko) — no Windows OpenSSH install or admin rights needed. It is **off by default**.
 1. Click the water drop and type `ssh on` (or open the legacy UI → **PC Remote** view → **SSH Server** card → **Turn On SSH**).
