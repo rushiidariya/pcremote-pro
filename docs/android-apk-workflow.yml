@@ -1,0 +1,41 @@
+# EXACT FILE TO ADD: copy this to .github/workflows/android-apk.yml
+# (Muse's GitHub App has contents-write but no workflows permission,
+# so Rushi adds this one file himself, or grants the workflows permission.)
+# Then: GitHub repo -> Actions -> "Build R Control Android APK" ->
+# Run workflow -> download the R-Control-Android-APK artifact.
+name: Build R Control Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-apk.yml"
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Build debug APK (installable, debug-signed)
+        run: gradle -p android assembleDebug --stacktrace
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: R-Control-Android-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk

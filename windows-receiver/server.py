@@ -39,6 +39,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from config import APP_DATA_DIR, load_config, regenerate_pin, save_config, setup_logger
+from email_auth import AuthError, EmailAuth
 from ssh_server import SSHServerManager
 from discovery import DiscoveryBroadcaster
 from input_controller import InputController
@@ -59,6 +60,10 @@ from windows_integration import (
 
 logger = setup_logger()
 CONFIG = load_config()
+# Email-login pairing: account, pending approvals, device tokens.
+# Approval/device management is exposed only under /api/desktop/*, which
+# the middleware below restricts to localhost (the laptop itself).
+email_auth = EmailAuth(CONFIG, save_config, APP_DATA_DIR / "audit.log", logger)
 
 
 def resource_path(relative: str) -> Path:
@@ -160,9 +165,19 @@ def share_dir() -> Path:
     return p
 
 
+def credential_ok(credential: str) -> bool:
+    """Legacy PIN (already-paired iPhone keeps working) OR an approved
+    email-login device token. Tokens are accepted in the same ``pin``
+    parameter so every existing client/endpoint works unchanged."""
+    credential = str(credential or "")
+    if hmac.compare_digest(credential, current_pin()):
+        return True
+    return email_auth.verify_device_token(credential) is not None
+
+
 def verify_pin(pin: str) -> None:
-    if not hmac.compare_digest(str(pin), current_pin()):
-        raise HTTPException(status_code=401, detail="Invalid PIN")
+    if not credential_ok(pin):
+        raise HTTPException(status_code=401, detail="Invalid PIN or device token")
 
 
 # ---------- UI ROUTES ----------
@@ -170,6 +185,12 @@ def verify_pin(pin: str) -> None:
 @app.get("/", response_class=HTMLResponse)
 async def serve_pwa() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/login", response_class=HTMLResponse)
+async def serve_login_page() -> FileResponse:
+    """Email-login pairing page for any browser/device on the network."""
+    return FileResponse(STATIC_DIR / "login.html")
 
 
 @app.get("/desktop", response_class=HTMLResponse)
@@ -315,7 +336,9 @@ async def desktop_bootstrap() -> Dict[str, Any]:
         "share_dir": str(share_dir()),
         "photos_dir": CONFIG.get("photos_dir", str(Path.home() / "Pictures")),
         "active_device_id": CONFIG.get("active_device_id", ""),
-        "devices": CONFIG.get("devices", []),
+        "devices": email_auth.list_devices(),  # token hashes never leave the server
+        "account": email_auth.account_status(),
+        "pending_logins": email_auth.pending_list(),
         "state": CONFIG.get("state", {}),
         "settings": CONFIG.get("settings", {}),
         "notifications": NOTIFICATIONS,
@@ -424,12 +447,70 @@ async def select_device(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
 
 @app.post("/api/desktop/devices/remove")
 async def remove_device(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
-    dev_id = str(payload.get("id", ""))
-    CONFIG["devices"] = [d for d in CONFIG.get("devices", []) if d["id"] != dev_id]
-    if CONFIG.get("active_device_id") == dev_id:
-        CONFIG["active_device_id"] = CONFIG["devices"][0]["id"] if CONFIG["devices"] else ""
-    save_config(CONFIG)
-    return {"ok": True, "devices": CONFIG["devices"], "active_device_id": CONFIG["active_device_id"]}
+    # Removing a device also revokes its email-login token immediately.
+    try:
+        result = email_auth.remove_device(str(payload.get("id", "")))
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message)
+    return {**result, "active_device_id": CONFIG.get("active_device_id", "")}
+
+
+# ---------- EMAIL LOGIN: laptop-only management ----------
+# All of these live under /api/desktop/*, so the middleware refuses every
+# non-localhost caller: approvals and device management can only happen
+# from this laptop (the R bar), never from a phone or another PC.
+
+@app.get("/api/desktop/account")
+async def api_account_status() -> Dict[str, Any]:
+    return email_auth.account_status()
+
+
+@app.post("/api/desktop/account/setup")
+async def api_account_setup(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    try:
+        return email_auth.setup_account(str(payload.get("email", "")),
+                                        str(payload.get("password", "")))
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message)
+
+
+@app.post("/api/desktop/account/smtp")
+async def api_account_smtp(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    # Non-secret settings only; SMTP password comes from the
+    # RCONTROL_SMTP_PASSWORD environment variable, never config/chat.
+    return email_auth.configure_smtp(
+        str(payload.get("host", "")), int(payload.get("port", 587) or 587),
+        str(payload.get("username", "")), str(payload.get("from", "")),
+        bool(payload.get("use_tls", True)),
+    )
+
+
+@app.get("/api/desktop/login/pending")
+async def api_login_pending() -> Dict[str, Any]:
+    return {"pending": email_auth.pending_list(),
+            "local_codes": email_auth.local_codes()}
+
+
+@app.post("/api/desktop/login/approve")
+async def api_login_approve(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    try:
+        return email_auth.approve(str(payload.get("id", "")))
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message)
+
+
+@app.post("/api/desktop/login/reject")
+async def api_login_reject(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    try:
+        return email_auth.reject(str(payload.get("id", "")))
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message)
+
+
+@app.get("/api/desktop/devices")
+async def api_list_devices() -> Dict[str, Any]:
+    return {"devices": email_auth.list_devices(),
+            "pending": email_auth.pending_list()}
 
 
 @app.post("/api/desktop/notifications/clear")
@@ -567,7 +648,59 @@ async def server_info() -> Dict[str, Any]:
         "gamepad_available": inputs.gamepad_available,
         "screen_available": screen.available,
         "monitor_count": screen.monitor_count(),
+        # No email address here: /api/info is unauthenticated on the LAN.
+        "email_login_configured": bool((CONFIG.get("account") or {}).get("email")),
+        "login_path": "/login",
     }
+
+
+# ---------- EMAIL LOGIN: device side (LAN) ----------
+# A correct email+password/code only creates a PENDING request. Pairing
+# happens solely when the owner approves it on the laptop (above).
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+@app.post("/api/login/request")
+async def api_login_request(request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    try:
+        return email_auth.login_password(
+            str(payload.get("email", "")), str(payload.get("password", "")),
+            str(payload.get("device_name", "")), str(payload.get("platform", "")),
+            _client_ip(request),
+        )
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message)
+
+
+@app.post("/api/login/code/request")
+async def api_login_code_request(request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    return await asyncio.to_thread(
+        email_auth.request_code, str(payload.get("email", "")), _client_ip(request)
+    )
+
+
+@app.post("/api/login/code/verify")
+async def api_login_code_verify(request: Request, payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    try:
+        return email_auth.login_code(
+            str(payload.get("email", "")), str(payload.get("code", "")),
+            str(payload.get("device_name", "")), str(payload.get("platform", "")),
+            _client_ip(request),
+        )
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message)
+
+
+@app.get("/api/login/status")
+async def api_login_status(request: Request, request_id: str = Query(...)) -> Dict[str, Any]:
+    # Claim secret travels in a header, not the URL/logs.
+    claim = request.headers.get("x-claim-secret", "")
+    try:
+        return email_auth.login_status(request_id, claim)
+    except AuthError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message)
 
 
 @app.get("/api/auth")
@@ -575,6 +708,7 @@ async def auth_check(pin: str = Query(...)) -> Dict[str, Any]:
     verify_pin(pin)
     return {
         "ok": True,
+        "auth_method": "device_token" if str(pin).startswith("rdev_") else "pin",
         "version": "3.0.0",
         "hostname": socket.gethostname(),
         "gamepad_available": inputs.gamepad_available,
@@ -666,7 +800,7 @@ async def download_file(filename: str, pin: str = Query(...)) -> FileResponse:
 @app.websocket("/ws/control")
 async def ws_control(websocket: WebSocket, pin: str = Query(...)) -> None:
     global CONNECTED_CLIENTS
-    if not hmac.compare_digest(str(pin), current_pin()):
+    if not credential_ok(pin):
         await websocket.close(code=4401)
         return
     await websocket.accept()
@@ -737,7 +871,7 @@ async def ws_screen(
     scale: float = Query(0.55, ge=0.25, le=1.0),
     monitor: int = Query(1, ge=1, le=8),
 ) -> None:
-    if not hmac.compare_digest(str(pin), current_pin()):
+    if not credential_ok(pin):
         await websocket.close(code=4401)
         return
     await websocket.accept()

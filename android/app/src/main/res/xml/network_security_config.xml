@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- R Control receiver serves plain HTTP on the home Wi-Fi / Tailscale.
+     Cleartext is allowed so the app can reach the laptop; use it only on
+     networks you trust (same as the iPhone PWA today). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

@@ -239,12 +239,78 @@ async function rReply(text){
       return "SSH ni mahiti na mali bhai 😅 R Control software ni andar thi j aa chalshe.";
     }
   }
+
+  /* --- email login pairing + device management (laptop only) ---
+     These call /api/desktop/* which the server restricts to localhost,
+     so approvals/removals can only happen here on the laptop. */
+  if (/(set|setup|change|badal).*(email|account)|email (set|setup)|account setup/.test(t)){
+    window.__rSetup = {step:"email", email:""};
+    inp.placeholder = "Taru email lakho, pachhi Enter...";
+    return "Chalo bhai 📧 Pehla taru email lakhi ne Enter dabav. Pachhi password mangish (password dekhase nahi, ane hu e sachavto pan nathi — fakt hash rehse).";
+  }
+  if (/^(account|maru email|email status)$/.test(t.trim())){
+    try {
+      const a = await apiJson("/api/desktop/account");
+      return a.configured
+        ? "Email login chalu chhe bhai 👍🏻 " + a.email + " — " + a.devices.length + " device(s), " + a.pending_count + " pending. Code " + (a.smtp_configured ? "email ma jay chhe 📧" : "laptop par j dekhay chhe (\"login code\") 💻") + "."
+        : "Email login haju set nathi bhai 😅 \"set email\" lakhi de, hu set kari daish.";
+    } catch(e){ return "Account ni mahiti na mali bhai 😅"; }
+  }
+  const approveM = t.match(/\bapprove\s+([a-z0-9-]+)/);
+  const rejectM = t.match(/\breject\s+([a-z0-9-]+)/);
+  if (approveM || rejectM){
+    const id = (approveM || rejectM)[1];
+    try {
+      const r = await apiJson("/api/desktop/login/" + (approveM ? "approve" : "reject"),
+        {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({id})});
+      return approveM
+        ? "Done bhai 🎉 " + r.device.name + " (" + r.device.platform + ") pair thai gayu. Device par R Control khuli jashe."
+        : "Reject kari didhu bhai 👍🏻 E device pair nahi thay.";
+    } catch(e){ return "Na thayu bhai 😅 Id barabar chhe? \"pending\" lakhi ne joi le."; }
+  }
+  if (/\b(pending|approvals?|approval list)\b/.test(t)){
+    try {
+      const r = await apiJson("/api/desktop/login/pending");
+      if (!r.pending.length) return "Koi pending login nathi bhai 👍🏻 Navu device login karshe to ahi dekhase.";
+      return "Pending login bhai 📱\n" + r.pending.map(x =>
+        "• " + x.device_name + " (" + x.platform + ", " + x.email + ") — approve " + x.id + " / reject " + x.id).join("\n");
+    } catch(e){ return "Pending list na mali bhai 😅"; }
+  }
+  if (/login code|code batav/.test(t)){
+    try {
+      const r = await apiJson("/api/desktop/login/pending");
+      if (!r.local_codes.length) return "Atyare koi code nathi bhai. Device par code mangshe to ahi dekhase (SMTP set hoy to code sidho email ma jay chhe 📧).";
+      return r.local_codes.map(c => "Code bhai 🔐 " + c.code + " (" + c.email + ", " + Math.ceil(c.expires_in/60) + " min ma expire)").join("\n");
+    } catch(e){ return "Code na malyo bhai 😅"; }
+  }
+  const removeM = t.match(/(?:remove|delete|kadhi nakh|kadho)\s+(?:device\s+)?(.+)$/) && /device/.test(t)
+    ? t.match(/(?:remove|delete|kadhi nakh|kadho)\s+(?:device\s+)?(.+)$/) : null;
+  if (removeM){
+    const ref = removeM[1].trim();
+    try {
+      const r = await apiJson("/api/desktop/devices/remove",
+        {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({id:ref})});
+      return "Done bhai 👍🏻 " + r.removed.name + " kadhi nakhyu, eno access tarat bandh.";
+    } catch(e){ return "Na thayu bhai 😅 \"devices\" lakhi ne id joi le, pachhi \"remove device <id>\"."; }
+  }
+  if (/\bdevices?\b|device list/.test(t)){
+    try {
+      const r = await apiJson("/api/desktop/devices");
+      const lines = r.devices.map(d => "• " + d.name + " (" + d.platform + ") — id " + d.id +
+        (d.auth === "email" ? ", email login" : ", PIN"));
+      let msg = lines.length ? "Tara devices bhai 📱\n" + lines.join("\n") : "Koi device nathi bhai.";
+      if (r.pending.length) msg += "\nPending: " + r.pending.length + " — \"pending\" lakhi ne joi le.";
+      msg += "\nKadhavu hoy to: remove device <id>";
+      return msg;
+    } catch(e){ return "Device list na mali bhai 😅"; }
+  }
+
   /* --- pairing / PIN / QR: QR lives in the legacy full UI --- */
   if (/(pairing|pair|qr|\bpin\b|iphone connect|phone connect)/.test(t)){
     try {
       const b = await apiJson("/api/desktop/bootstrap");
       openLegacy();
-      return "Pairing kholi didhu bhai 📱 PIN: " + b.pin + " — iPhone ma " + b.url + " kholi ne aa PIN nakhje, athva legacy window ma QR scan karje.";
+      return "Have email login thi pair thase bhai 📧 Device par " + b.url + "/login kholi ne tara email thi login kar, pachhi ahi \"pending\" lakhi ne approve karje. Juna PIN pan chalse fallback mate: " + b.pin + " (" + b.url + ", QR legacy window ma).";
     } catch(e) {
       openLegacy();
       return "Pairing mate legacy window kholi didhu bhai 📱 Tya QR ane PIN banne malshe.";
@@ -280,7 +346,7 @@ async function rReply(text){
     return "Junu full UI kholi didhu bhai 👍🏻 Badha features tya chhe — PC Remote, pairing/QR, settings, badhu. Bandh karvu hoy to e window bandh kari deje, drop ahi j rehshe 💧";
   }
   if (/(help|madad|su thai|shu thai|commands?)/.test(t)){
-    return "Badhu aamathi j thase bhai 💧 Try kar: \"ssh on/off\", \"pairing\", \"update check\", \"wallpaper badal\", \"full screen\", \"legacy\" (junu full UI), \"close the water drop\".";
+    return "Badhu aamathi j thase bhai 💧 Try kar: \"set email\", \"devices\", \"pending\", \"approve <id>\", \"remove device <id>\", \"ssh on/off\", \"pairing\", \"update check\", \"wallpaper badal\", \"full screen\", \"legacy\", \"close the water drop\".";
   }
   if (/feature/.test(t) && /(add|nakh|umero|kadhi|remove|delete)/.test(t))
     return "Feature nu kaam hu jate code badli ne nahi kari shaku bhai 😅 Doraemon ne kehje, e banavi ne update mokalshe — pachhi \"update kar\" lakhi deje.";
@@ -299,11 +365,38 @@ function showReply(msg){
   replyTimer = setTimeout(()=>replyEl.classList.remove("show"), 6000);
 }
 inp.addEventListener("keydown", async (e)=>{
-  if (e.key === "Escape"){ setState("float"); return; }
+  if (e.key === "Escape"){
+    window.__rSetup = null; inp.type = "text";
+    inp.placeholder = "R ne lakho, badhu aamathi j thase...";
+    setState("float"); return;
+  }
   if (e.key !== "Enter") return;
   const text = inp.value.trim();
   if (!text) return;
   inp.value = "";
+  /* Email setup flow: email, then masked password. Neither is echoed
+     into the chat history or shown anywhere. */
+  if (window.__rSetup){
+    const setup = window.__rSetup;
+    if (setup.step === "email"){
+      setup.email = text; setup.step = "password";
+      inp.type = "password";
+      inp.placeholder = "Password lakho (dekhase nahi), pachhi Enter...";
+      showReply("Have password lakho bhai 🔐 Ochha ma ochha 8 akshar. Hu fakt eno hash sachavish, password pote nahi.");
+      return;
+    }
+    window.__rSetup = null; inp.type = "text";
+    inp.placeholder = "R ne lakho, badhu aamathi j thase...";
+    try {
+      const a = await apiJson("/api/desktop/account/setup",
+        {method:"POST", headers:{"Content-Type":"application/json"},
+         body:JSON.stringify({email:setup.email, password:text})});
+      showReply("Done bhai 🎉 Email login set: " + a.email + ". Have koi pan device par login kari ne ahi thi approve kari shake chhe — \"pending\" lakhi ne joi levu.");
+    } catch(err){
+      showReply("Na thayu bhai 😅 Email barabar chhe? Password 8+ akshar no joie. \"set email\" farethi lakhi de.");
+    }
+    return;
+  }
   const ans = await rReply(text);
   if (state === "full" || ans){
     const me = document.createElement("div"); me.className = "me";

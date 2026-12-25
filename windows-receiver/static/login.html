@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R Control — Email Login</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Roboto,sans-serif;
+    background:linear-gradient(160deg,#fdf6ec,#f6e3ee);color:#3d2c14;min-height:100vh;
+    display:flex;align-items:center;justify-content:center;padding:20px}
+  .card{width:min(420px,94vw);background:rgba(255,252,245,.72);backdrop-filter:blur(16px);
+    border:1px solid rgba(255,255,255,.7);border-radius:26px;padding:26px;
+    box-shadow:0 24px 60px -24px rgba(60,40,0,.45)}
+  h1{margin:0 0 4px;font-size:24px} p{margin:0 0 16px;opacity:.75;font-size:14px;line-height:1.45}
+  label{display:block;font-size:13px;margin:12px 0 4px;opacity:.8}
+  input{width:100%;padding:12px 14px;border-radius:14px;border:1px solid rgba(61,44,20,.2);
+    font-size:16px;background:#fffdf8;color:#3d2c14}
+  button{width:100%;margin-top:16px;padding:13px;border:0;border-radius:14px;font-size:16px;
+    background:#3d2c14;color:#fff8ec;cursor:pointer}
+  button.secondary{background:transparent;color:#3d2c14;border:1px solid rgba(61,44,20,.3)}
+  #msg{margin-top:14px;font-size:14px;line-height:1.5;white-space:pre-wrap}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>R Control 💧</h1>
+  <p>Email thi login kar bhai. Login pachhi laptop par approve karvu padse —
+     approval vagar device pair nahi thay. (Log in with your email; the laptop
+     must approve this device before it is paired.)</p>
+
+  <label>Email</label>
+  <input id="email" type="email" autocomplete="username" placeholder="you@example.com">
+  <label>Device name</label>
+  <input id="device" type="text" placeholder="Samsung Flip 5">
+
+  <div id="pwBox">
+    <label>Password</label>
+    <input id="password" type="password" autocomplete="current-password">
+    <button id="loginBtn">Login</button>
+    <button id="codeModeBtn" class="secondary">Use one-time code instead</button>
+  </div>
+
+  <div id="codeBox" class="hidden">
+    <button id="sendCodeBtn">Send / show code</button>
+    <label>6-digit code (email ma, athva laptop par R bar ma "login code")</label>
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456">
+    <button id="verifyCodeBtn">Verify code</button>
+    <button id="pwModeBtn" class="secondary">Use password instead</button>
+  </div>
+
+  <div id="msg"></div>
+</div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const msg = t => { $("msg").textContent = t; };
+$("device").value = localStorage.getItem("rcontrol_device_name") || "";
+async function post(path, body){
+  const r = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"},
+                               body: JSON.stringify(body)});
+  const data = await r.json().catch(()=>({}));
+  if (!r.ok) throw new Error(data.detail || ("HTTP " + r.status));
+  return data;
+}
+function base(){
+  localStorage.setItem("rcontrol_device_name", $("device").value.trim());
+  return {email: $("email").value.trim(), device_name: $("device").value.trim() || "Browser device",
+          platform: navigator.platform || "Web"};
+}
+async function waitApproval(pending){
+  msg("Request mokli didhi 👍🏻 Have laptop par R bar ma lakho:\npending\npachhi: approve " +
+      pending.request_id + "\nApproval ni raah jou chhu…");
+  for (let i = 0; i < 200; i++){
+    await new Promise(r => setTimeout(r, 3000));
+    const r = await fetch("/api/login/status?request_id=" + encodeURIComponent(pending.request_id),
+                          {headers: {"X-Claim-Secret": pending.claim_secret}});
+    const s = await r.json().catch(()=>({}));
+    if (s.status === "approved" && s.token){
+      localStorage.setItem("pcremote_pin", s.token);
+      msg("Done bhai 🎉 Device pair thai gayu. R Control khule chhe…");
+      location.href = "/?pin=" + encodeURIComponent(s.token);
+      return;
+    }
+    if (s.status === "rejected"){ msg("Laptop par request reject thai 😅 Farethi try karje."); return; }
+    if (s.status === "expired"){ msg("Request expire thai gayi 😅 Farethi login karje."); return; }
+  }
+  msg("Bahuj var lagi 😅 Farethi login karje.");
+}
+$("loginBtn").onclick = async () => {
+  try { msg("Login check thai chhe…");
+        await waitApproval(await post("/api/login/request",
+          {...base(), password: $("password").value})); }
+  catch(e){ msg("Na thayu bhai 😅 " + e.message); }
+};
+$("sendCodeBtn").onclick = async () => {
+  try { const r = await post("/api/login/code/request", {email: $("email").value.trim()});
+        msg(r.delivery === "email" ? "Code email ma moklyo chhe 📧"
+          : "Code laptop par chhe bhai 💻 R bar ma \"login code\" lakhi ne joi le, pachhi ahi nakh."); }
+  catch(e){ msg("Na thayu bhai 😅 " + e.message); }
+};
+$("verifyCodeBtn").onclick = async () => {
+  try { await waitApproval(await post("/api/login/code/verify",
+          {...base(), code: $("code").value.trim()})); }
+  catch(e){ msg("Na thayu bhai 😅 " + e.message); }
+};
+$("codeModeBtn").onclick = () => { $("pwBox").classList.add("hidden"); $("codeBox").classList.remove("hidden"); };
+$("pwModeBtn").onclick = () => { $("codeBox").classList.add("hidden"); $("pwBox").classList.remove("hidden"); };
+</script>
+</body>
+</html>
