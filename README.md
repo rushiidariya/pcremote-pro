@@ -11,6 +11,22 @@
 1. **Local Windows Build:** Unzip `r-control-v3.0.zip`, open `windows-receiver/`, and double-click **`build_exe.bat`** to generate `dist\R Control.exe`.
 2. **GitHub Actions Cloud Build:** Copy these files into your `rushiidariya/pcremote-pro` repo and push (`git add . && git commit -m "R Control v3.0" && git push`). Download **`R-Control-Windows-EXE`** and **`R-Control-iOS-IPA`** from the **Actions** tab.
 
+## Email Login Pairing + Android App
+Pairing is now email login: any device where you log in with your email
+becomes your device, **after you approve it on the laptop**. PIN/QR stays as
+a fallback, so the paired iPhone keeps working.
+1. Laptop R bar: `set email` — set your email + password once (only a
+   PBKDF2 hash is stored; nothing hardcoded).
+2. On the device: install the Android APK (`android/`, Samsung Flip 5) or
+   open `http://<laptop-ip>:8765/login`, log in with email + password or a
+   one-time code (emailed if SMTP is configured, otherwise shown on the
+   laptop via R bar `login code`).
+3. Laptop R bar: `pending` then `approve <id>`. Manage devices only from
+   the laptop: `devices`, `remove device <id>` (revokes access instantly).
+Full design, security notes and APK build steps: `docs/email-login.md` and
+`android/README.md`. To build the APK in GitHub Actions, copy
+`docs/android-apk-workflow.yml` to `.github/workflows/android-apk.yml` once.
+
 ## SSH Server (built-in)
 R Control includes an embedded SSH server (paramiko) — no Windows OpenSSH install or admin rights needed. It is **off by default**.
 1. Click the water drop and type `ssh on` (or open the legacy UI → **PC Remote** view → **SSH Server** card → **Turn On SSH**).
@@ -28,4 +44,4 @@ R Control now opens only as a small floating round water drop (no full window, n
 - `close the water drop` — hides the drop; **Ctrl+Space** (or tray → Show Water Drop) brings it back
 - Drag the drop to move it. Outside click closes the bar back to the drop.
 
-Security: the desktop API (`/api/desktop/*` — PIN, SSH, settings, updater) only answers localhost callers; the updater only downloads installers from this repo's own GitHub releases; file uploads are capped at 1 GiB.
+Security: the desktop API (`/api/desktop/*` — PIN, SSH, settings, updater, email-login approvals and device management) only answers localhost callers, so only the laptop can approve or remove devices; passwords are PBKDF2-hashed and device tokens SHA-256-hashed at rest; the updater only downloads installers from this repo's own GitHub releases; file uploads are capped at 1 GiB.

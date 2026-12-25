@@ -62,6 +62,12 @@ def default_config() -> Dict[str, Any]:
             "username": "",  # blank = Windows username
             "password": "",  # generated on first use, shown in desktop UI only
         },
+        # Email-login pairing (email_auth.py). No plaintext secrets here:
+        # password is a PBKDF2 hash, device tokens are SHA-256 hashes, and
+        # the SMTP password is read from RCONTROL_SMTP_PASSWORD only.
+        "account": {},  # {"email": ..., "password_hash": {...}} set on laptop
+        "smtp": {},     # non-secret SMTP settings for emailed login codes
+        "pending_logins": [],  # login requests waiting for laptop approval
         "first_run_completed": False,
         "active_device_id": "iphone-primary",
         "devices": [
