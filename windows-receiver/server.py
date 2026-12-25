@@ -1,7 +1,8 @@
 """
-R Control v3.0 - FastAPI + WebSocket Backend Server
+R Control - FastAPI + WebSocket Backend Server
 Serves:
-- Desktop Liquid Glass GUI at /desktop
+- R water-drop UI at /desktop (floating drop -> search bar -> full view)
+- Legacy full desktop GUI at /desktop-legacy (all existing features)
 - Start Menu Companion Flyout at /flyout
 - iPhone PWA at /
 - Full REST + WebSocket API for PC Remote, Settings, Devices, Photos, Notifications, Calls/Messages/Apps, and AirPlay bridge
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import os
 import shutil
@@ -33,6 +35,7 @@ from fastapi import (
 )
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from config import APP_DATA_DIR, load_config, regenerate_pin, save_config, setup_logger
@@ -66,14 +69,40 @@ def resource_path(relative: str) -> Path:
 STATIC_DIR = resource_path("static")
 ICON_PATH = resource_path("r_control.ico")
 
-app = FastAPI(title="R Control v3.5", version=get_current_version())
+app = FastAPI(title="R Control", version=get_current_version())
+# CORS only for the local desktop UI origins. The iPhone PWA/app talk to
+# this server same-origin / natively and do not need cross-origin access;
+# a wildcard here would let any website in the user's browser call the API.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origin_regex=r"http://(127\.0\.0\.1|localhost)(:\d+)?",
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+class LocalhostDesktopApiMiddleware(BaseHTTPMiddleware):
+    """Desktop API is local-only.
+
+    /api/desktop/* exposes the pairing PIN, SSH controls, settings, photo
+    files and the updater, and the server listens on the LAN for the
+    iPhone. Those endpoints must therefore refuse every non-localhost
+    caller (the desktop/drop UI always runs via 127.0.0.1). Mobile
+    endpoints (/api/*, /ws/*) keep their PIN auth and are unaffected.
+    """
+
+    async def dispatch(self, request, call_next):
+        if request.url.path.startswith("/api/desktop/"):
+            host = request.client.host if request.client else ""
+            if host not in ("127.0.0.1", "::1", "localhost"):
+                return JSONResponse(
+                    {"detail": "Desktop API is local-only"}, status_code=403
+                )
+        return await call_next(request)
+
+
+app.add_middleware(LocalhostDesktopApiMiddleware)
 
 ssh_manager = SSHServerManager(CONFIG, APP_DATA_DIR, save_config, logger)
 ssh_manager.maybe_autostart()  # only if user previously enabled SSH
@@ -132,7 +161,7 @@ def share_dir() -> Path:
 
 
 def verify_pin(pin: str) -> None:
-    if pin != current_pin():
+    if not hmac.compare_digest(str(pin), current_pin()):
         raise HTTPException(status_code=401, detail="Invalid PIN")
 
 
@@ -145,6 +174,22 @@ async def serve_pwa() -> FileResponse:
 
 @app.get("/desktop", response_class=HTMLResponse)
 async def serve_desktop_gui() -> FileResponse:
+    """R water drop is the desktop UI now (approved 2026-12-25)."""
+    drop = STATIC_DIR / "desktop" / "r-drop.html"
+    if drop.exists():
+        return FileResponse(drop)
+    return FileResponse(STATIC_DIR / "desktop" / "desktop.html")
+
+
+@app.get("/r", response_class=HTMLResponse)
+async def serve_r_drop() -> FileResponse:
+    return await serve_desktop_gui()
+
+
+@app.get("/desktop-legacy", response_class=HTMLResponse)
+async def serve_desktop_legacy_gui() -> FileResponse:
+    """Previous full desktop GUI: PC Remote, pairing/QR/PIN, SSH card,
+    settings, photos, AirPlay — every existing feature stays reachable."""
     return FileResponse(STATIC_DIR / "desktop" / "desktop.html")
 
 
@@ -219,12 +264,13 @@ async def api_check_update() -> Dict[str, Any]:
 
 @app.post("/api/desktop/update/apply")
 async def api_apply_update(payload: Dict[str, Any] = Body(default={})) -> Dict[str, Any]:
-    url = str(payload.get("download_url") or "").strip()
-    if not url:
-        info = await asyncio.to_thread(check_for_update)
-        if not info.get("update_available"):
-            return {"ok": False, "error": "Already on the latest version.", **info}
-        url = str(info.get("download_url") or "")
+    # Never accept a client-supplied download URL: the installer that runs
+    # silently must always be the latest release of our own repo, resolved
+    # server-side (updater.py additionally allowlists the URL host/path).
+    info = await asyncio.to_thread(check_for_update)
+    if not info.get("update_available"):
+        return {"ok": False, "error": "Already on the latest version.", **info}
+    url = str(info.get("download_url") or "")
     return await asyncio.to_thread(download_and_apply_update, url)
 
 
@@ -571,25 +617,40 @@ async def list_files(pin: str = Query(...)) -> Dict[str, Any]:
     return {"directory": str(root), "files": items}
 
 
+MAX_UPLOAD_BYTES = 1024 * 1024 * 1024  # 1 GiB cap per file
+
+
 @app.post("/api/files/upload")
 async def upload_file(pin: str = Query(...), file: UploadFile = File(...)) -> JSONResponse:
     verify_pin(pin)
     safe_name = Path(file.filename or "upload.bin").name
     dest = share_dir() / safe_name
-    content = await file.read()
-    dest.write_bytes(content)
+    size = 0
+    try:
+        with dest.open("wb") as out:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="File too large (1 GiB max)")
+                out.write(chunk)
+    except HTTPException:
+        dest.unlink(missing_ok=True)
+        raise
     NOTIFICATIONS.insert(
         0,
         {
             "id": f"notif-{int(time.time() * 1000)}",
             "app": "Files",
             "title": "File Received from iPhone",
-            "body": f"{safe_name} ({len(content) // 1024} KB)",
+            "body": f"{safe_name} ({size // 1024} KB)",
             "time": time.strftime("%H:%M"),
             "unread": True,
         },
     )
-    return JSONResponse({"ok": True, "name": safe_name, "size": len(content)})
+    return JSONResponse({"ok": True, "name": safe_name, "size": size})
 
 
 @app.get("/api/files/download/{filename}")
@@ -605,7 +666,7 @@ async def download_file(filename: str, pin: str = Query(...)) -> FileResponse:
 @app.websocket("/ws/control")
 async def ws_control(websocket: WebSocket, pin: str = Query(...)) -> None:
     global CONNECTED_CLIENTS
-    if pin != current_pin():
+    if not hmac.compare_digest(str(pin), current_pin()):
         await websocket.close(code=4401)
         return
     await websocket.accept()
@@ -676,7 +737,7 @@ async def ws_screen(
     scale: float = Query(0.55, ge=0.25, le=1.0),
     monitor: int = Query(1, ge=1, le=8),
 ) -> None:
-    if pin != current_pin():
+    if not hmac.compare_digest(str(pin), current_pin()):
         await websocket.close(code=4401)
         return
     await websocket.accept()

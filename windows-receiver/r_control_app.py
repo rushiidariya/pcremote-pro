@@ -1,11 +1,16 @@
 """
-R Control v3.0 - Native Windows Desktop App Launcher
+R Control - Native Windows Desktop App Launcher
 Uses pywebview (Windows 11 built-in Edge WebView2) to render:
-- Animated Gold R Splash Screen (IMG_3739.jpg)
-- Full Liquid Glass GUI (with SVG-filter digital clock + Liquid Glass range sliders)
-- Windows System Tray icon (IMG_3739.jpg gold R) in the notification area overflow
-- Floating Start-Menu Companion Flyout panel
-- Automatic Startup App registration on Windows sign-in
+- R water drop (approved 2026-12-25): the software opens ONLY as a small
+  floating round water drop; click it for the search bar, type
+  "full screen" for the full view, "close the water drop" hides it and
+  Ctrl+Space (global) brings it back. No extra buttons — everything
+  through the bar.
+- Legacy full Liquid Glass GUI at /desktop-legacy (PC Remote, pairing /
+  QR / PIN, SSH card, settings, photos, AirPlay) — opened from the bar
+  ("legacy" / "pairing" / "settings") or the tray menu, so no existing
+  feature is lost.
+- Windows System Tray icon, companion flyout, startup registration.
 """
 
 from __future__ import annotations
@@ -116,6 +121,148 @@ def background_auto_update_check(runner: ServerRunner, force_log: bool = False) 
         logger.warning("Auto-update check failed: %s", exc)
 
 
+# ---------- R water-drop floating window ----------
+# Sizes (CSS px == window px at 100% scaling). The drop page itself is the
+# approved HTML; this only sizes/positions its frameless window per state
+# and never touches the server, pairing, SSH or updater behaviour.
+DROP_SIZES = {
+    "float": (260, 190),   # round floating drop only
+    "bar": (780, 300),     # search bar (+ reply bubble room)
+    "full": (1180, 780),   # only after the user says "full screen"
+}
+
+
+def _screen_size() -> tuple[int, int]:
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+        return int(user32.GetSystemMetrics(0)), int(user32.GetSystemMetrics(1))
+    except Exception:
+        return 1920, 1080
+
+
+class DropWindowApi:
+    """JS bridge for r-drop.html (window.pywebview.api)."""
+
+    def __init__(self, legacy_url: str) -> None:
+        self._window = None
+        self._legacy_url = legacy_url
+        self._legacy_window = None
+        self._mode = "float"
+        sw, sh = _screen_size()
+        w, h = DROP_SIZES["float"]
+        self._x, self._y, self._w, self._h = (sw - w) // 2, sh - h - 70, w, h
+
+    def bind(self, window) -> None:
+        self._window = window
+
+    # -- called from JS --
+    def set_mode(self, mode: str) -> None:
+        mode = str(mode or "float")
+        win = self._window
+        if win is None:
+            return
+        try:
+            if mode == "hidden":
+                self._mode = "hidden"
+                win.hide()
+                return
+            w, h = DROP_SIZES.get(mode, DROP_SIZES["float"])
+            sw, sh = _screen_size()
+            w, h = min(w, sw - 20), min(h, sh - 20)
+            # Anchor by bottom-centre so the drop stays where the user put it.
+            cx, bottom = self._x + self._w // 2, self._y + self._h
+            if mode == "full":
+                x, y = (sw - w) // 2, max(10, (sh - h) // 2)
+            else:
+                x, y = cx - w // 2, bottom - h
+            x = max(0, min(x, sw - w))
+            y = max(0, min(y, sh - h))
+            self._x, self._y, self._w, self._h = x, y, w, h
+            self._mode = mode
+            win.resize(w, h)
+            win.move(x, y)
+            win.show()
+        except Exception:
+            logger.exception("Drop window set_mode(%s) failed", mode)
+
+    def move_by(self, delta) -> None:
+        win = self._window
+        if win is None:
+            return
+        try:
+            dx, dy = int(delta[0]), int(delta[1])
+            sw, sh = _screen_size()
+            self._x = max(0, min(self._x + dx, sw - 60))
+            self._y = max(0, min(self._y + dy, sh - 60))
+            win.move(self._x, self._y)
+        except Exception:
+            pass
+
+    def open_legacy(self) -> None:
+        try:
+            import webview
+
+            if self._legacy_window is not None:
+                try:
+                    self._legacy_window.show()
+                    return
+                except Exception:
+                    self._legacy_window = None
+            self._legacy_window = webview.create_window(
+                title="R Control",
+                url=self._legacy_url,
+                width=1180,
+                height=780,
+                min_size=(940, 640),
+                background_color="#07090f",
+                text_select=True,
+            )
+        except Exception:
+            logger.exception("Opening legacy window failed")
+
+    # -- called from tray / global hotkey --
+    def show_drop(self) -> None:
+        win = self._window
+        if win is None:
+            return
+        try:
+            win.show()
+            win.evaluate_js("window.__rShowDrop && window.__rShowDrop()")
+        except Exception:
+            pass
+
+
+def _start_global_hotkey(api: DropWindowApi) -> None:
+    """Ctrl+Space brings the water drop back even when it is hidden.
+
+    Best-effort: if registration fails (another app owns the hotkey), the
+    tray menu "Show Water Drop" still works.
+    """
+    if sys.platform != "win32":
+        return
+
+    def _loop() -> None:
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32  # type: ignore[attr-defined]
+            MOD_CONTROL, VK_SPACE, WM_HOTKEY = 0x0002, 0x20, 0x0312
+            if not user32.RegisterHotKey(None, 1, MOD_CONTROL, VK_SPACE):
+                logger.warning("Ctrl+Space hotkey already in use; tray menu still works")
+                return
+            msg = wintypes.MSG()
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                if msg.message == WM_HOTKEY:
+                    api.show_drop()
+        except Exception:
+            logger.exception("Global hotkey thread failed")
+
+    threading.Thread(target=_loop, daemon=True).start()
+
+
 def main() -> None:
     if "--uninstall" in sys.argv:
         run_windows_uninstall(quiet="--quiet" in sys.argv)
@@ -144,20 +291,47 @@ def main() -> None:
     # Update notification & 1-click installer are shown directly inside the R Control desktop UI
 
     desktop_url = f"http://127.0.0.1:{port}/desktop"
+    legacy_url = f"http://127.0.0.1:{port}/desktop-legacy"
     flyout_url = f"http://127.0.0.1:{port}/flyout"
 
     try:
         import webview
 
-        main_window = webview.create_window(
-            title="R Control",
-            url=desktop_url,
-            width=1180,
-            height=780,
-            min_size=(940, 640),
-            background_color="#07090f",
-            text_select=True,
-        )
+        # Opens ONLY as the floating round water drop (no full window).
+        # Click -> search bar; "full screen" -> full view; the legacy full
+        # GUI opens from the bar/tray. If the frameless window cannot be
+        # created for any reason, fall back to a normal window so the app
+        # (and its SSH/pairing server) always stays usable.
+        drop_api = DropWindowApi(legacy_url)
+        try:
+            main_window = webview.create_window(
+                title="R",
+                url=desktop_url,
+                width=drop_api._w,
+                height=drop_api._h,
+                x=drop_api._x,
+                y=drop_api._y,
+                frameless=True,
+                on_top=True,
+                resizable=False,
+                background_color="#f3ead9",
+                text_select=False,
+                js_api=drop_api,
+            )
+        except Exception:
+            logger.exception("Frameless drop window failed; using normal window")
+            main_window = webview.create_window(
+                title="R Control",
+                url=desktop_url,
+                width=1180,
+                height=780,
+                min_size=(940, 640),
+                background_color="#f3ead9",
+                text_select=True,
+                js_api=drop_api,
+            )
+        drop_api.bind(main_window)
+        _start_global_hotkey(drop_api)
 
         flyout_window_ref: dict[str, object] = {"win": None}
 
@@ -185,10 +359,10 @@ def main() -> None:
                 import pystray
 
                 def on_open(icon: object, item: object) -> None:
-                    try:
-                        main_window.show()
-                    except Exception:
-                        pass
+                    drop_api.show_drop()
+
+                def on_legacy(icon: object, item: object) -> None:
+                    drop_api.open_legacy()
 
                 def on_flyout(icon: object, item: object) -> None:
                     toggle_flyout()
@@ -219,7 +393,8 @@ def main() -> None:
                     os._exit(0)
 
                 menu = pystray.Menu(
-                    pystray.MenuItem("Open R Control", on_open, default=True),
+                    pystray.MenuItem("Show Water Drop (Ctrl+Space)", on_open, default=True),
+                    pystray.MenuItem("Open Full UI (Legacy)", on_legacy),
                     pystray.MenuItem("Show Start Companion Panel", on_flyout),
                     pystray.MenuItem("Open Live iPhone UI Folder", on_live_ui),
                     pystray.MenuItem("Open Shared Folder", on_share),
@@ -246,7 +421,7 @@ def main() -> None:
         main_window.events.closing += on_closing
         def _apply_icons_when_ready() -> None:
             for _ in range(25):
-                if apply_window_taskbar_icon("R Control", persisted_icon):
+                if apply_window_taskbar_icon("R", persisted_icon):
                     break
                 time.sleep(0.25)
 
