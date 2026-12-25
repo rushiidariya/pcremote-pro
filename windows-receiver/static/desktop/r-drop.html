@@ -305,6 +305,44 @@ async function rReply(text){
     } catch(e){ return "Device list na mali bhai 😅"; }
   }
 
+  /* --- phone control (laptop -> Flip 5) + watch: all default OFF,
+     per-capability toggles here, phone-side consent too, kill switch. --- */
+  if (/^phone kill|phone badhu bandh|kill switch/.test(t)){
+    try { await apiJson("/api/desktop/phone/kill", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
+      return "🛑 Kill switch bhai: phone control badhu OFF, queued commands pan kadhi nakhya.";
+    } catch(e){ return "Kill switch na thayu bhai 😅"; }
+  }
+  const phoneToggleM = t.match(/^phone (screen|input|notifications|files|clipboard|device|watch approve) (on|off|chalu|bandh)$/);
+  if (phoneToggleM){
+    const cap = phoneToggleM[1].replace(" ", "_");
+    const on = /on|chalu/.test(phoneToggleM[2]);
+    try { await apiJson("/api/desktop/phone/toggle", {method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({capability:cap, on})});
+      return "Done bhai 👍🏻 Phone " + phoneToggleM[1] + " " + (on ? "ON" : "OFF") +
+        (on ? ". Phone par pan e capability ON + permission joie, to j chalshe." : ".");
+    } catch(e){ return "Na thayu bhai 😅"; }
+  }
+  if (/^phone (status|control|info)?$/.test(t.trim()) || /phone control status/.test(t)){
+    try { const s = await apiJson("/api/desktop/phone/status");
+      const caps = Object.keys(s.toggles).map(c => c + ":" + (s.toggles[c] ? "ON" : "off")).join("  ");
+      const agents = s.agents.length ? s.agents.map(a => a.name + " battery " + (a.battery ?? "?") + "%").join(", ")
+                                     : "phone agent connected nathi";
+      return "Phone control bhai 📱 " + caps + "  watch-approve:" + (s.watch_approve ? "ON" : "off") +
+        "\n" + agents + "\nOn karva: phone screen on / phone input on … Bandh: phone kill. Screen jova: phone open";
+    } catch(e){ return "Phone status na malyu bhai 😅"; }
+  }
+  if (/^phone open|phone screen jo/.test(t)){
+    window.open("/desktop/phone", "_blank");
+    return "Phone control page kholi didhu bhai 📱 Tya screen, tap/swipe, toggles ane kill switch badhu chhe.";
+  }
+  const watchMsgM = t.match(/^watch (?:message|msg) (.+)$/);
+  if (watchMsgM){
+    try { await apiJson("/api/desktop/phone/message", {method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({text:watchMsgM[1]})});
+      return "Watch par message mokli didho bhai ⌚ " + watchMsgM[1];
+    } catch(e){ return "Watch message na gayo bhai 😅"; }
+  }
+
   /* --- pairing / PIN / QR: QR lives in the legacy full UI --- */
   if (/(pairing|pair|qr|\bpin\b|iphone connect|phone connect)/.test(t)){
     try {
@@ -346,7 +384,7 @@ async function rReply(text){
     return "Junu full UI kholi didhu bhai 👍🏻 Badha features tya chhe — PC Remote, pairing/QR, settings, badhu. Bandh karvu hoy to e window bandh kari deje, drop ahi j rehshe 💧";
   }
   if (/(help|madad|su thai|shu thai|commands?)/.test(t)){
-    return "Badhu aamathi j thase bhai 💧 Try kar: \"set email\", \"devices\", \"pending\", \"approve <id>\", \"remove device <id>\", \"ssh on/off\", \"pairing\", \"update check\", \"wallpaper badal\", \"full screen\", \"legacy\", \"close the water drop\".";
+    return "Badhu aamathi j thase bhai 💧 Try kar: \"set email\", \"devices\", \"pending\", \"approve <id>\", \"remove device <id>\", \"ssh on/off\", \"pairing\", \"phone status\", \"phone screen on\", \"phone open\", \"phone kill\", \"watch message …\", \"update check\", \"wallpaper badal\", \"full screen\", \"legacy\", \"close the water drop\".";
   }
   if (/feature/.test(t) && /(add|nakh|umero|kadhi|remove|delete)/.test(t))
     return "Feature nu kaam hu jate code badli ne nahi kari shaku bhai 😅 Doraemon ne kehje, e banavi ne update mokalshe — pachhi \"update kar\" lakhi deje.";

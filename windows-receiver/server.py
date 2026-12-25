@@ -40,6 +40,7 @@ from fastapi.staticfiles import StaticFiles
 
 from config import APP_DATA_DIR, load_config, regenerate_pin, save_config, setup_logger
 from email_auth import AuthError, EmailAuth
+from phone_control import PhoneControl, build_router as build_phone_router
 from ssh_server import SSHServerManager
 from discovery import DiscoveryBroadcaster
 from input_controller import InputController
@@ -64,6 +65,13 @@ CONFIG = load_config()
 # Approval/device management is exposed only under /api/desktop/*, which
 # the middleware below restricts to localhost (the laptop itself).
 email_auth = EmailAuth(CONFIG, save_config, APP_DATA_DIR / "audit.log", logger)
+# Phone control (laptop -> approved Android) + Wear OS companion.
+# All capabilities default OFF; commands only from localhost desktop API;
+# phone/watch must present an approved device token (legacy PIN refused).
+phone_control = PhoneControl(
+    APP_DATA_DIR / "phone_control.json",
+    audit=lambda msg: email_auth.audit("phone_control", detail=msg),
+)
 
 
 def resource_path(relative: str) -> Path:
@@ -108,6 +116,7 @@ class LocalhostDesktopApiMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(LocalhostDesktopApiMiddleware)
+app.include_router(build_phone_router(phone_control, email_auth, logger))
 
 ssh_manager = SSHServerManager(CONFIG, APP_DATA_DIR, save_config, logger)
 ssh_manager.maybe_autostart()  # only if user previously enabled SSH
@@ -205,6 +214,16 @@ async def serve_desktop_gui() -> FileResponse:
 @app.get("/r", response_class=HTMLResponse)
 async def serve_r_drop() -> FileResponse:
     return await serve_desktop_gui()
+
+
+@app.get("/desktop/phone", response_class=HTMLResponse)
+async def serve_phone_viewer(request: Request) -> FileResponse:
+    """Laptop-only phone-control viewer (screen, tap/swipe, toggles, kill).
+    Localhost check here because this page can drive the phone."""
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(status_code=403, detail="Phone control is laptop-only")
+    return FileResponse(STATIC_DIR / "desktop" / "phone.html")
 
 
 @app.get("/desktop-legacy", response_class=HTMLResponse)

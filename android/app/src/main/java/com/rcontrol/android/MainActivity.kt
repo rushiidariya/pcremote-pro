@@ -207,6 +207,14 @@ class MainActivity : Activity() {
         bar.addView(TextView(this).apply { text = "  R Control 💧  $host"; textSize = 13f },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         bar.addView(Button(this).apply {
+            text = "Phone"
+            setOnClickListener {
+                startActivity(android.content.Intent(
+                    this@MainActivity,
+                    com.rcontrol.android.remote.RemoteActivity::class.java))
+            }
+        })
+        bar.addView(Button(this).apply {
             text = "Update"
             setOnClickListener { Updater.checkAndPrompt(this@MainActivity, manual = true) }
         })
