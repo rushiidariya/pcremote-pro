@@ -25,7 +25,12 @@ a fallback, so the paired iPhone keeps working.
    the laptop: `devices`, `remove device <id>` (revokes access instantly).
 Full design, security notes and APK build steps: `docs/email-login.md` and
 `android/README.md`. To build the APK in GitHub Actions, copy
-`docs/android-apk-workflow.yml` to `.github/workflows/android-apk.yml` once.
+`docs/android-apk-workflow.yml` to `.github/workflows/android-apk.yml` once;
+after that every release also carries `R-Control-Android-vX.Y.Z.apk`, and
+the Android app auto-updates from GitHub Releases like Windows (launch +
+manual check, verified download, Android installer confirmation — never
+silent; release-keystore secrets needed for seamless updates, see
+`docs/email-login.md`).
 
 ## SSH Server (built-in)
 R Control includes an embedded SSH server (paramiko) — no Windows OpenSSH install or admin rights needed. It is **off by default**.
