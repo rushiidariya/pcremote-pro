@@ -68,6 +68,12 @@
     transition:opacity .3s,transform .3s;text-align:center}
   #reply.show{opacity:1;transform:translateX(-50%) translateY(0);pointer-events:auto}
   body.state-full #reply{display:none}
+  /* R input control indicator: visible while R has cursor/keyboard/touch */
+  #r-input-banner{position:fixed;top:14px;left:50%;transform:translateX(-50%);
+    z-index:9;padding:8px 18px;border-radius:999px;display:none;
+    background:rgba(20,60,40,.82);color:#eafff2;font-size:14px;font-weight:600;
+    box-shadow:0 10px 30px -10px rgba(0,0,0,.5);pointer-events:none}
+  #r-input-banner.show{display:block}
   /* full-screen chat inside the big liquid panel */
   #chat{position:fixed;left:50%;top:11vh;transform:translateX(-50%);
     width:min(880px,88vw);height:calc(78vh - 92px);z-index:3;display:none;
@@ -105,6 +111,7 @@
 <canvas id="gl"></canvas>
 <div id="chat"></div>
 <div id="reply"></div>
+<div id="r-input-banner">💧 R control ON — Esc ke "stop" thi bandh</div>
 <div id="share-panel"></div>
 <div id="bar"><input id="inp" type="text" autocomplete="off" placeholder="R ne lakho, badhu aamathi j thase..."></div>
 
@@ -324,6 +331,30 @@ async function rReply(text){
     } catch(e){ return "Device list na mali bhai 😅"; }
   }
 
+  /* --- R input control: cursor + keyboard + touchscreen for R --- */
+  async function rInputCommand(text){
+    const b = await apiJson("/api/desktop/bootstrap");
+    const r = await apiJson("/api/desktop/r-input/command",
+      {method:"POST", headers:{"Content-Type":"application/json",
+       "X-R-Input-Token": b.r_input_token}, body:JSON.stringify({text})});
+    document.getElementById("r-input-banner").classList.toggle("show", !!r.enabled);
+    return r;
+  }
+  if (/^(r control|r input|control) (on|chalu|start)$/.test(t.trim())){
+    try { await rInputCommand("R control on");
+      return "Done bhai 💧 R control ON — have hu cursor, keyboard ane touch vapri sakis. Upar banner dekhase. Bandh karva Esc dabav ke \"stop\" lakhi de, ane tu jate mouse/touch vapre to hu tarat atki jais.";
+    } catch(e){ return "Na thayu bhai 😅"; }
+  }
+  if (/^(r control|r input|control) (off|bandh|stop)$/.test(t.trim()) || /^(stop|r stop)$/.test(t.trim())){
+    try { await rInputCommand("R control off");
+      return "Done bhai 🛑 R control OFF. Cursor/keyboard/touch badhu taru j chhe.";
+    } catch(e){ return "Na thayu bhai 😅"; }
+  }
+  if (/^(cursor|type|key|hotkey|touch|swipe|scroll) /.test(t.trim())){
+    try { const r = await rInputCommand(text);
+      return "Done bhai 👍🏻 " + (r.mode === "emulated" ? "(touch na badle click vaprayu) " : "") + text;
+    } catch(e){ return "Na thayu bhai 😅 Pehla \"R control on\" lakhi de, pachhi try kar."; }
+  }
   /* --- phone control (laptop -> Flip 5) + watch: all default OFF,
      per-capability toggles here, phone-side consent too, kill switch. --- */
   if (/^phone kill|phone badhu bandh|kill switch/.test(t)){
@@ -432,7 +463,7 @@ async function rReply(text){
     return "Junu full UI kholi didhu bhai 👍🏻 Badha features tya chhe — PC Remote, pairing/QR, settings, badhu. Bandh karvu hoy to e window bandh kari deje, drop ahi j rehshe 💧";
   }
   if (/(help|madad|su thai|shu thai|commands?)/.test(t)){
-    return "Badhu aamathi j thase bhai 💧 Try kar: \"set email\", \"devices\", \"pending\", \"approve <id>\", \"remove device <id>\", \"ssh on/off\", \"pairing\", \"phone status\", \"phone screen on\", \"phone open\", \"phone kill\", \"watch message …\", \"share\", \"airdrop on/off\", \"update check\", \"wallpaper badal\", \"full screen\", \"legacy\", \"close the water drop\".";
+    return "Badhu aamathi j thase bhai 💧 Try kar: \"set email\", \"devices\", \"pending\", \"approve <id>\", \"remove device <id>\", \"ssh on/off\", \"pairing\", \"phone status\", \"phone screen on\", \"phone open\", \"phone kill\", \"watch message …\", \"share\", \"airdrop on/off\", \"R control on/off\", \"cursor 500 300\", \"type …\", \"touch tap 500 300\", \"update check\", \"wallpaper badal\", \"full screen\", \"legacy\", \"close the water drop\".";
   }
   if (/feature/.test(t) && /(add|nakh|umero|kadhi|remove|delete)/.test(t))
     return "Feature nu kaam hu jate code badli ne nahi kari shaku bhai 😅 Doraemon ne kehje, e banavi ne update mokalshe — pachhi \"update kar\" lakhi deje.";

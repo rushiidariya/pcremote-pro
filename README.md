@@ -47,6 +47,14 @@ login approval only if you enable `phone watch approve on` (default OFF).
 Design, security notes and exact Flip 5 / Watch 4 install steps:
 `docs/phone-watch-control.md`.
 
+## R Input Control (cursor + keyboard + touchscreen for R)
+Tell R `R control on` and R can use the cursor, keyboard and the
+touchscreen (real Windows touch injection, tap/swipe/pinch); a banner
+shows while it is on. `stop`, Esc, or your own mouse/keyboard/touch
+pauses R instantly. Default OFF, localhost-only token API, audit log
+without typed text. Commands: `cursor 500 300`, `type …`,
+`touch tap 500 300`, `swipe …`. Details: `docs/r-input-control.md`.
+
 ## SSH Server (built-in)
 R Control includes an embedded SSH server (paramiko) — no Windows OpenSSH install or admin rights needed. It is **off by default**.
 1. Click the water drop and type `ssh on` (or open the legacy UI → **PC Remote** view → **SSH Server** card → **Turn On SSH**).
