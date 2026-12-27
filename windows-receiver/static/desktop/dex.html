@@ -57,6 +57,7 @@
   <span id="dex-status">…</span>
   <span id="clock"></span>
 </div>
+<div id="multi-banner" style="display:none;position:fixed;top:52px;left:50%;transform:translateX(-50%);z-index:60;padding:8px 18px;border-radius:999px;background:#3d2c14;color:#fff8ec;font-size:14px"></div>
 <div id="desktop"></div>
 <div id="taskbar"></div>
 
@@ -81,6 +82,7 @@ const PANELS = {
   media:   {title:"🎵 Media",        x:40,  y:380},
   photos:  {title:"🖼️ Photos",       x:450, y:380},
   notes:   {title:"🔔 Notifications",x:860, y:70},
+  multi:   {title:"🖱️ R Multi Control",x:860, y:380},
 };
 function openPanel(id){
   let win = document.getElementById("win-" + id);
@@ -217,6 +219,54 @@ async function renderPanel(id, body){
       if (!(data.photos || []).length)
         list.innerHTML = "<li>Photo nathi. Phone mathi Share thi moklo 💧</li>";
       body.appendChild(list);
+    } else if (id === "multi"){
+      const st = await apiJson("/api/desktop/phone/status");
+      body.innerHTML = "";
+      const p = document.createElement("p");
+      p.textContent = "Phone ne screen ni kai baju mukvu chhe? Cursor e edge ni bahar dhakelo etle control phone par jashe, Esc etle pachhu.";
+      body.appendChild(p);
+      const sel = document.createElement("select");
+      for (const [val,label] of [["right","Jamni baju →"],["left","← Dabi baju"],
+                                 ["top","Upar ↑"],["bottom","Niche ↓"],["off","Bandh"]]){
+        const opt = document.createElement("option");
+        opt.value = val; opt.textContent = label;
+        if (val === multiEdge) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener("change", ()=>{
+        multiEdge = sel.value;
+        localStorage.setItem("r-multi-edge", multiEdge);
+        if (multiEdge === "off") setMultiFocus(false);
+      });
+      body.appendChild(sel);
+      const caps = document.createElement("p");
+      caps.className = "hint";
+      caps.textContent = "Phone control: " + Object.keys(st.toggles || {})
+        .map(c => c + ":" + (st.toggles[c] ? "ON" : "off")).join("  ") +
+        ((st.agents || []).length ? "" : "  (phone agent connected nathi)");
+      body.appendChild(caps);
+      const clipIn = document.createElement("input");
+      clipIn.type = "text"; clipIn.placeholder = "Clipboard text phone par moklo…";
+      const clipBtn = document.createElement("button");
+      clipBtn.className = "act"; clipBtn.textContent = "Clipboard moklo";
+      clipBtn.addEventListener("click", async ()=>{
+        try {
+          await phoneCommand("clipboard_set", {text: clipIn.value.slice(0, 4000)});
+          caps.textContent = "Clipboard phone par mokli didhu 🎉";
+        } catch(err){ caps.textContent = "Na gayu 😅 " + err.message; }
+      });
+      const kill = document.createElement("button");
+      kill.className = "act"; kill.textContent = "🛑 Multi control bandh";
+      kill.addEventListener("click", async ()=>{
+        setMultiFocus(false);
+        await apiJson("/api/desktop/phone/kill", {method:"POST",
+          headers:{"Content-Type":"application/json"}, body:"{}"});
+        caps.textContent = "Badhu phone control OFF kari didhu 🛑";
+      });
+      const note = document.createElement("p");
+      note.className = "hint";
+      note.textContent = "Android: biji app ma tap/type mate phone par Accessibility permission joie (jate on karvu padshe). iPhone: iOS bija app no control aptu nathi, etle fakt R workspace + clipboard/file continuity.";
+      body.append(clipIn, clipBtn, kill, note);
     } else if (id === "notes"){
       const b = await apiJson("/api/desktop/bootstrap");
       body.innerHTML = "";
@@ -234,6 +284,63 @@ async function renderPanel(id, body){
     body.textContent = "Mahiti na mali bhai 😅 R Control chalu chhe ne joi le.";
   }
 }
+/* ---------- R Multi Control (Samsung Multi Control-style, ours) ----------
+   Arrange the phone around this screen (left/right/top/bottom).
+   Push the cursor past that edge -> input focus switches to the
+   phone session (visible banner); Esc or crossing back returns.
+   Keyboard follows focus: typing is forwarded to the Android phone
+   through the existing double-gated phone-control input capability
+   (default OFF, phone consent + Accessibility required there).
+   iPhone: iOS allows no system cursor/other-app control, so focus
+   stays inside the R workspace + clipboard/file continuity only.
+   No typed content is stored; session start/stop only in audit log
+   via phone-control toggles/kill switch. */
+let multiEdge = localStorage.getItem("r-multi-edge") || "right";
+let multiFocus = false;
+function multiBanner(msg){
+  const b = document.getElementById("multi-banner");
+  b.textContent = msg; b.style.display = msg ? "block" : "none";
+}
+async function phoneCommand(type, params){
+  const r = await fetch("/api/desktop/phone/command", {method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({type, params:params || {}})});
+  if (!r.ok){
+    const data = await r.json().catch(()=>({}));
+    throw new Error(data.detail || ("HTTP " + r.status));
+  }
+  return r.json();
+}
+function setMultiFocus(on, why){
+  if (multiFocus === on) return;
+  multiFocus = on;
+  multiBanner(on
+    ? "🖱️ Phone par control chhe — Esc dabav etle pachhu laptop par"
+    : "");
+  if (on) openPanel("multi");
+}
+addEventListener("mousemove", (e)=>{
+  if (multiEdge === "off") return;
+  const m = 2;
+  const crossed =
+    (multiEdge === "right" && e.clientX >= innerWidth - m) ||
+    (multiEdge === "left" && e.clientX <= m) ||
+    (multiEdge === "bottom" && e.clientY >= innerHeight - m) ||
+    (multiEdge === "top" && e.clientY <= m);
+  if (crossed && !multiFocus) setMultiFocus(true);
+});
+addEventListener("keydown", async (e)=>{
+  if (!multiFocus) return;
+  if (e.key === "Escape"){ setMultiFocus(false); return; }
+  if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+  try {
+    if (e.key === "Backspace") await phoneCommand("key", {key:"backspace"});
+    else if (e.key === "Enter") await phoneCommand("key", {key:"enter"});
+    else if (e.key.length === 1) await phoneCommand("text", {text:e.key});
+  } catch(err){
+    multiBanner("Phone control bandh chhe 😅 R bar ma \"phone input on\" + phone par permission joie. Esc = pachhu.");
+  }
+});
 // Taskbar launcher
 const taskbar = document.getElementById("taskbar");
 for (const [id, cfg] of Object.entries(PANELS)){
