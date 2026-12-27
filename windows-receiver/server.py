@@ -46,6 +46,7 @@ from ssh_server import SSHServerManager
 from discovery import DiscoveryBroadcaster, DiscoveryListener
 from r_drop_share import DropShareError, DropShareManager, sanitize_filename
 from input_controller import InputController
+from r_input_control import RInputControl, RInputError, parse_r_command
 from screen_stream import ScreenStreamer
 from system_control import SystemController
 from updater import check_for_update, download_and_apply_update, get_current_version
@@ -124,6 +125,28 @@ ssh_manager = SSHServerManager(CONFIG, APP_DATA_DIR, save_config, logger)
 ssh_manager.maybe_autostart()  # only if user previously enabled SSH
 
 inputs = InputController()
+# R input control (cursor/keyboard/touch for R): default OFF, localhost
+# desktop API + token header, Esc/physical input pauses instantly.
+r_input = RInputControl(
+    inputs, audit=lambda msg: email_auth.audit("r_input", detail=msg))
+
+
+def _r_input_token() -> str:
+    token_file = APP_DATA_DIR / "r_input_token.txt"
+    try:
+        tok = token_file.read_text().strip()
+        if len(tok) >= 32:
+            return tok
+    except Exception:
+        pass
+    import secrets as _secrets
+    tok = _secrets.token_hex(32)
+    try:
+        APP_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        token_file.write_text(tok)
+    except Exception:
+        pass
+    return tok
 screen = ScreenStreamer()
 sysctrl = SystemController()
 
@@ -385,6 +408,8 @@ async def desktop_bootstrap() -> Dict[str, Any]:
         "hostname": socket.gethostname(),
         "monitor_count": screen.monitor_count(),
         "gamepad_available": inputs.gamepad_available,
+        "r_input_token": _r_input_token(),
+        "r_input": r_input.status(),
         "connected_clients": CONNECTED_CLIENTS,
         "first_run_completed": CONFIG.get("first_run_completed", False),
         "airplay_exe_path": CONFIG.get("airplay_exe_path", ""),
@@ -701,6 +726,8 @@ async def server_info() -> Dict[str, Any]:
         "app": "R Control",
         "version": "3.0.0",
         "gamepad_available": inputs.gamepad_available,
+        "r_input_token": _r_input_token(),
+        "r_input": r_input.status(),
         "screen_available": screen.available,
         "monitor_count": screen.monitor_count(),
         # No email address here: /api/info is unauthenticated on the LAN.
@@ -767,6 +794,8 @@ async def auth_check(pin: str = Query(...)) -> Dict[str, Any]:
         "version": "3.0.0",
         "hostname": socket.gethostname(),
         "gamepad_available": inputs.gamepad_available,
+        "r_input_token": _r_input_token(),
+        "r_input": r_input.status(),
         "screen_available": screen.available,
         "monitor_count": screen.monitor_count(),
     }
@@ -970,6 +999,50 @@ async def drop_share_inbox_download(share_id: str, index: int,
 
 # Laptop-side controls: /api/desktop/* is localhost-only (middleware),
 # so accept/decline and on/off can only happen on this laptop.
+
+# ---------- R INPUT CONTROL (cursor/keyboard/touch for R) ----------
+# Localhost-only (middleware) + X-R-Input-Token header. Default OFF;
+# Rushi enables with "R control on" in the drop. Esc or his own
+# physical input pauses R instantly. Audit log has no typed text.
+
+def _require_r_input_token(request: Request) -> None:
+    _require_localhost(request)
+    given = request.headers.get("x-r-input-token", "")
+    if not hmac.compare_digest(given, _r_input_token()):
+        raise HTTPException(status_code=401, detail="R input token joie")
+
+
+@app.get("/api/desktop/r-input/status")
+async def desktop_r_input_status(request: Request) -> Dict[str, Any]:
+    _require_localhost(request)
+    return r_input.status()
+
+
+@app.post("/api/desktop/r-input/action")
+async def desktop_r_input_action(request: Request,
+                                 payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    _require_r_input_token(request)
+    try:
+        return r_input.execute(payload, source="desktop-api")
+    except RInputError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"invalid action: {exc}")
+
+
+@app.post("/api/desktop/r-input/command")
+async def desktop_r_input_command(request: Request,
+                                  payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    """Text command route ("cursor 500 300", "type ...", "touch tap ...")."""
+    _require_r_input_token(request)
+    parsed = parse_r_command(str(payload.get("text", "")))
+    if parsed is None:
+        raise HTTPException(status_code=400, detail="command samjayu nahi")
+    try:
+        return r_input.execute(parsed, source="r-command")
+    except RInputError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+
 
 @app.get("/api/desktop/drop-share/status")
 async def desktop_drop_share_status() -> Dict[str, Any]:
