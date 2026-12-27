@@ -19,6 +19,7 @@ import shutil
 import socket
 import sys
 import time
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -42,7 +43,8 @@ from config import APP_DATA_DIR, load_config, regenerate_pin, save_config, setup
 from email_auth import AuthError, EmailAuth
 from phone_control import PhoneControl, build_router as build_phone_router
 from ssh_server import SSHServerManager
-from discovery import DiscoveryBroadcaster
+from discovery import DiscoveryBroadcaster, DiscoveryListener
+from r_drop_share import DropShareError, DropShareManager, sanitize_filename
 from input_controller import InputController
 from screen_stream import ScreenStreamer
 from system_control import SystemController
@@ -125,17 +127,41 @@ inputs = InputController()
 screen = ScreenStreamer()
 sysctrl = SystemController()
 
+def _drop_share_cfg() -> Dict[str, Any]:
+    cfg = CONFIG.get("drop_share") or {}
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def drop_share_enabled() -> bool:
+    return bool(_drop_share_cfg().get("enabled", True))
+
+
+drop_share = DropShareManager(
+    photos_dir=Path(_drop_share_cfg().get(
+        "photos_dir", str(Path.home() / "Pictures" / "R Control"))),
+    downloads_dir=Path(_drop_share_cfg().get(
+        "downloads_dir", str(Path.home() / "Downloads" / "R Control"))),
+    staging_dir=APP_DATA_DIR / "drop-share-outgoing",
+    enabled=drop_share_enabled,
+    audit=lambda msg: email_auth.audit("drop_share", detail=msg),
+)
+
 discovery = DiscoveryBroadcaster(
     lambda: {
         "service": "r-control",
         "device_id": CONFIG.get("device_id", ""),
         "hostname": socket.gethostname(),
+        "platform": "Windows",
         "ip": get_local_ip(),
         "port": int(CONFIG["port"]),
         "version": get_current_version(),
+        "drop_share": {"enabled": drop_share_enabled(),
+                       "accept_required": True},
     }
 )
 discovery.start()
+discovery_listener = DiscoveryListener(lambda: str(CONFIG.get("device_id", "")))
+discovery_listener.start()
 
 # In-memory live notifications & activity feed
 NOTIFICATIONS: List[Dict[str, Any]] = [
@@ -224,6 +250,16 @@ async def serve_phone_viewer(request: Request) -> FileResponse:
     if host not in ("127.0.0.1", "::1", "localhost"):
         raise HTTPException(status_code=403, detail="Phone control is laptop-only")
     return FileResponse(STATIC_DIR / "desktop" / "phone.html")
+
+
+@app.get("/dex", response_class=HTMLResponse)
+async def serve_r_dex(request: Request) -> FileResponse:
+    """R DeX desktop workspace (big screen). Localhost-only: it uses
+    the desktop API, so it must never answer LAN callers."""
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(status_code=403, detail="R DeX is laptop-only")
+    return FileResponse(STATIC_DIR / "desktop" / "dex.html")
 
 
 @app.get("/desktop-legacy", response_class=HTMLResponse)
@@ -815,6 +851,242 @@ async def download_file(filename: str, pin: str = Query(...)) -> FileResponse:
         raise HTTPException(status_code=404, detail="File not found")
     return FileResponse(target, filename=safe_name)
 
+
+# ---------- R DROP SHARE (AirDrop / HarmonyOS-style nearby sharing) ----------
+# Sender must already be paired (PIN or approved device token, same as
+# every mobile endpoint). Creating an offer moves NO bytes: the laptop
+# user accepts/declines in the water drop (localhost desktop API), and
+# only then may the sender upload. Laptop -> phone goes through an
+# outgoing inbox the phone accepts before downloading.
+
+def _sender_identity(pin: str, claimed_name: str, claimed_platform: str) -> Dict[str, str]:
+    """Name shown on the accept prompt. For email-login devices this is
+    the approved device record, not whatever the sender claims."""
+    device = email_auth.verify_device_token(str(pin or ""))
+    if device:
+        return {"name": str(device.get("name") or "Paired device"),
+                "platform": str(device.get("platform") or "")}
+    return {"name": (str(claimed_name or "").strip()[:60] or "Paired device"),
+            "platform": str(claimed_platform or "").strip()[:30]}
+
+
+def _drop_share_http(exc: DropShareError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=exc.message)
+
+
+@app.get("/api/drop-share/peers")
+async def drop_share_peers(pin: str = Query(...)) -> Dict[str, Any]:
+    """Nearby R devices for the sender's device list: this laptop plus
+    other R laptops heard on the LAN. Announcements are hints only."""
+    verify_pin(pin)
+    return {
+        "self": {"device_id": CONFIG.get("device_id", ""),
+                 "name": socket.gethostname(), "platform": "Windows",
+                 "ip": get_local_ip(), "port": int(CONFIG["port"]),
+                 "drop_share_enabled": drop_share_enabled()},
+        "peers": discovery_listener.peers(),
+    }
+
+
+@app.post("/api/drop-share/offers")
+async def drop_share_create_offer(request: Request, pin: str = Query(...),
+                                  payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    verify_pin(pin)
+    ident = _sender_identity(pin, payload.get("sender_name", ""),
+                             payload.get("sender_platform", ""))
+    try:
+        return drop_share.create_offer(
+            ident["name"], ident["platform"], payload.get("files"),
+            str(payload.get("text") or ""), _client_ip(request))
+    except DropShareError as exc:
+        raise _drop_share_http(exc)
+
+
+@app.get("/api/drop-share/offers/{offer_id}")
+async def drop_share_offer_status(offer_id: str, pin: str = Query(...)) -> Dict[str, Any]:
+    verify_pin(pin)
+    try:
+        return drop_share.get_offer(offer_id)
+    except DropShareError as exc:
+        raise _drop_share_http(exc)
+
+
+@app.post("/api/drop-share/offers/{offer_id}/files/{index}")
+async def drop_share_upload(offer_id: str, index: int, pin: str = Query(...),
+                            file: UploadFile = File(...)) -> Dict[str, Any]:
+    verify_pin(pin)
+    try:
+        writer = drop_share.open_upload(offer_id, index)
+    except DropShareError as exc:
+        raise _drop_share_http(exc)
+    try:
+        while True:
+            chunk = await file.read(1024 * 1024)
+            if not chunk:
+                break
+            writer.write(chunk)
+        result = writer.finish()
+    except DropShareError as exc:
+        writer.abort()
+        raise _drop_share_http(exc)
+    except Exception:
+        writer.abort()
+        raise
+    NOTIFICATIONS.insert(0, {
+        "id": f"notif-{int(time.time() * 1000)}", "app": "R Drop Share",
+        "title": "File received", "body": result["name"],
+        "time": time.strftime("%H:%M"), "unread": True,
+    })
+    return result
+
+
+@app.get("/api/drop-share/inbox")
+async def drop_share_inbox(pin: str = Query(...)) -> Dict[str, Any]:
+    """Laptop -> phone shares waiting for this phone's accept."""
+    verify_pin(pin)
+    return {"shares": drop_share.inbox()}
+
+
+@app.post("/api/drop-share/inbox/{share_id}/decide")
+async def drop_share_inbox_decide(share_id: str, pin: str = Query(...),
+                                  payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    verify_pin(pin)
+    try:
+        return drop_share.decide_outgoing(share_id, bool(payload.get("accept")))
+    except DropShareError as exc:
+        raise _drop_share_http(exc)
+
+
+@app.get("/api/drop-share/inbox/{share_id}/files/{index}")
+async def drop_share_inbox_download(share_id: str, index: int,
+                                    pin: str = Query(...)) -> FileResponse:
+    verify_pin(pin)
+    try:
+        info = drop_share.outgoing_file(share_id, index)
+    except DropShareError as exc:
+        raise _drop_share_http(exc)
+    return FileResponse(info["path"], filename=info["name"])
+
+
+# Laptop-side controls: /api/desktop/* is localhost-only (middleware),
+# so accept/decline and on/off can only happen on this laptop.
+
+@app.get("/api/desktop/drop-share/status")
+async def desktop_drop_share_status() -> Dict[str, Any]:
+    return {"enabled": drop_share_enabled(),
+            "hostname": socket.gethostname(),
+            "pending": drop_share.pending_offers(),
+            "active": drop_share.active_offers(),
+            "peers": discovery_listener.peers(),
+            "paired_devices": email_auth.list_devices(),
+            "outgoing": drop_share.inbox()}
+
+
+@app.post("/api/desktop/drop-share/toggle")
+async def desktop_drop_share_toggle(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    cfg = CONFIG.setdefault("drop_share", {})
+    cfg["enabled"] = bool(payload.get("enabled"))
+    save_config(CONFIG)
+    return {"ok": True, "enabled": cfg["enabled"]}
+
+
+@app.post("/api/desktop/drop-share/offers/{offer_id}/decide")
+async def desktop_drop_share_decide(offer_id: str,
+                                    payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    try:
+        return drop_share.decide_offer(offer_id, bool(payload.get("accept")))
+    except DropShareError as exc:
+        raise _drop_share_http(exc)
+
+
+@app.post("/api/desktop/drop-share/outgoing")
+async def desktop_drop_share_outgoing(
+        text: str = Query(""),
+        files: List[UploadFile] = File(default=[])) -> Dict[str, Any]:
+    """Stage laptop files for the paired phone(s). The phone still has
+    to accept in its R UI before anything downloads."""
+    staging = APP_DATA_DIR / "drop-share-outgoing" / f"tmp-{int(time.time() * 1000)}"
+    staging.mkdir(parents=True, exist_ok=True)
+    staged = []
+    try:
+        for i, upload in enumerate(files or []):
+            name = sanitize_filename(upload.filename)
+            dest = staging / f"{i}-{name}"
+            size = 0
+            with dest.open("wb") as out:
+                while True:
+                    chunk = await upload.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > 1024 * 1024 * 1024:
+                        raise HTTPException(status_code=413,
+                                            detail="File too large (1 GiB max)")
+                    out.write(chunk)
+            staged.append({"name": name, "path": str(dest), "size": size})
+        return drop_share.create_outgoing(socket.gethostname(), staged, text)
+    except DropShareError as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise _drop_share_http(exc)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+def stage_local_paths(paths: List[str], text: str = "") -> Dict[str, Any]:
+    """Stage files/folders already on this laptop for the paired phone
+    (Explorer "Send with R" context menu / --share). Folders are zipped.
+    Localhost-only at the API layer; the phone still accepts first."""
+    staging = APP_DATA_DIR / "drop-share-outgoing" / f"tmp-{int(time.time() * 1000)}"
+    staging.mkdir(parents=True, exist_ok=True)
+    staged = []
+    try:
+        for i, raw in enumerate(paths[:20]):
+            src = Path(str(raw))
+            if not src.exists():
+                continue
+            if src.is_dir():
+                name = sanitize_filename(src.name + ".zip")
+                dest = staging / f"{i}-{name}"
+                total = 0
+                with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as zf:
+                    for entry in sorted(src.rglob("*")):
+                        if entry.is_file() and not entry.is_symlink():
+                            total += entry.stat().st_size
+                            if total > 1024 * 1024 * 1024:
+                                raise HTTPException(
+                                    status_code=413,
+                                    detail="Folder too large (1 GiB max)")
+                            zf.write(entry, entry.relative_to(src.parent))
+                staged.append({"name": name, "path": str(dest),
+                               "size": dest.stat().st_size})
+            elif src.is_file():
+                if src.stat().st_size > 1024 * 1024 * 1024:
+                    raise HTTPException(status_code=413,
+                                        detail="File too large (1 GiB max)")
+                name = sanitize_filename(src.name)
+                dest = staging / f"{i}-{name}"
+                shutil.copy2(src, dest)
+                staged.append({"name": name, "path": str(dest),
+                               "size": dest.stat().st_size})
+        if not staged and not str(text or "").strip():
+            raise HTTPException(status_code=404, detail="No shareable files found")
+        return drop_share.create_outgoing(socket.gethostname(), staged, text)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+
+@app.post("/api/desktop/drop-share/outgoing-from-paths")
+async def desktop_drop_share_from_paths(payload: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
+    paths = payload.get("paths") or []
+    if not isinstance(paths, list):
+        raise HTTPException(status_code=400, detail="paths must be a list")
+    try:
+        return await asyncio.to_thread(
+            stage_local_paths, [str(x) for x in paths],
+            str(payload.get("text") or ""))
+    except DropShareError as exc:
+        raise _drop_share_http(exc)
 
 @app.websocket("/ws/control")
 async def ws_control(websocket: WebSocket, pin: str = Query(...)) -> None:

@@ -45,6 +45,13 @@ Name: "{autodesktop}\R Control"; Filename: "{app}\R Control.exe"; IconFilename: 
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "RControl"; ValueData: """{app}\R Control.exe"""; Flags: uninsdeletevalue; Tasks: startup
+; R Drop Share: Explorer right-click "Send with R" (per-user, removed on uninstall)
+Root: HKCU; Subkey: "Software\Classes\*\shell\RDropShare"; ValueType: string; ValueName: ""; ValueData: "Send with R"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\RDropShare"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\r_control.ico,0"
+Root: HKCU; Subkey: "Software\Classes\*\shell\RDropShare\command"; ValueType: string; ValueName: ""; ValueData: """{app}\R Control.exe"" --share ""%1"""
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\RDropShare"; ValueType: string; ValueName: ""; ValueData: "Send with R"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\RDropShare"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\r_control.ico,0"
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\RDropShare\command"; ValueType: string; ValueName: ""; ValueData: """{app}\R Control.exe"" --share ""%1"""
 
 [Run]
 Filename: "{app}\R Control.exe"; Description: "Launch R Control"; Flags: nowait postinstall

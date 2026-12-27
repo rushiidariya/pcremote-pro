@@ -419,6 +419,58 @@ def register_windows_uninstaller(version: str, icon_path: Path | None = None) ->
         return False, str(exc)
 
 
+# -- R Drop Share: Explorer right-click "Send with R" -------------------
+# Per-user HKCU shell verbs (no admin needed). Explorer runs:
+#   "R Control.exe" --share "<path>"
+# once per selected file/folder; the app forwards each to the running
+# instance (or starts and stages it) and the paired phone gets an
+# accept prompt. Windows' own Share sheet (Win+H / Share charm) only
+# lists packaged (MSIX/AppX) share targets, so an unpackaged exe cannot
+# appear there; the context menu is the unpackaged equivalent.
+CONTEXT_MENU_KEYS = (
+    r"Software\Classes\*\shell\RDropShare",
+    r"Software\Classes\Directory\shell\RDropShare",
+)
+
+
+def register_drop_share_context_menu(icon_path: Path | None = None) -> Tuple[bool, str]:
+    if platform.system() != "Windows":
+        return False, "Context menu only applies on Windows"
+    try:
+        import winreg
+
+        exe_cmd = get_executable_command()
+        for key_path in CONTEXT_MENU_KEYS:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as key:
+                winreg.SetValueEx(key, "", 0, winreg.REG_SZ, "Send with R 💧")
+                winreg.SetValueEx(key, "MUIVerb", 0, winreg.REG_SZ, "Send with R 💧")
+                if icon_path and Path(icon_path).exists():
+                    winreg.SetValueEx(key, "Icon", 0, winreg.REG_SZ,
+                                      f"{icon_path},0")
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER,
+                                  key_path + r"\command") as key:
+                winreg.SetValueEx(key, "", 0, winreg.REG_SZ,
+                                  f'{exe_cmd} --share "%1"')
+        return True, "R Drop Share context menu registered"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def unregister_drop_share_context_menu() -> None:
+    if platform.system() != "Windows":
+        return
+    try:
+        import winreg
+
+        for key_path in CONTEXT_MENU_KEYS:
+            for sub in (key_path + r"\command", key_path):
+                try:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
 def run_windows_uninstall(quiet: bool = False) -> None:
     """Cleanly uninstall R Control when triggered from Control Panel or Settings -> Installed Apps."""
     if platform.system() != "Windows":
@@ -455,6 +507,9 @@ def run_windows_uninstall(quiet: bool = False) -> None:
                     pass
     except Exception:
         pass
+
+    # 1b. Remove R Drop Share Explorer context menu
+    unregister_drop_share_context_menu()
 
     # 2. Remove Programs and Features / Installed Apps registry key
     try:

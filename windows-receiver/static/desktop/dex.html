@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R DeX</title>
+<!-- R DeX V1: desktop-style R workspace for the big screen (laptop/TV).
+     Windowed R panels + taskbar, reusing the existing paired server.
+     This is NOT Samsung DeX parity: full Android-app windowing needs
+     Samsung firmware / Android desktop-mode APIs, and iPhone cannot do
+     it at all. R DeX = R workspace + file/clipboard/notification/media
+     continuity between paired devices. Localhost-only page. -->
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden}
+  body{font-family:"Segoe UI",system-ui,sans-serif;color:#3d2c14;
+    background:linear-gradient(135deg,#f3ead9,#e8d5b5 55%,#d9c39a)}
+  #topbar{position:fixed;top:0;left:0;right:0;height:44px;z-index:50;
+    display:flex;align-items:center;gap:14px;padding:0 16px;
+    background:rgba(255,252,245,.55);backdrop-filter:blur(14px) saturate(1.5);
+    border-bottom:1px solid rgba(255,255,255,.6);font-size:14px}
+  #topbar .logo{font-weight:800;font-size:18px}
+  #topbar input{flex:1;max-width:520px;border:1px solid rgba(61,44,20,.25);
+    border-radius:999px;padding:7px 16px;background:rgba(255,255,255,.65);
+    font-family:inherit;outline:0}
+  #clock{margin-left:auto;font-variant-numeric:tabular-nums}
+  .window{position:absolute;width:380px;min-height:180px;resize:both;overflow:auto;
+    border-radius:18px;background:rgba(255,252,245,.72);
+    backdrop-filter:blur(16px) saturate(1.6);
+    box-shadow:0 18px 40px -18px rgba(60,40,0,.45),inset 0 1px 1px rgba(255,255,255,.9)}
+  .window .titlebar{display:flex;align-items:center;gap:8px;padding:10px 14px;
+    font-weight:700;cursor:move;user-select:none}
+  .window .titlebar button{margin-left:auto;border:0;background:transparent;
+    cursor:pointer;font-size:15px;color:#3d2c14}
+  .window .body{padding:0 14px 14px;font-size:14px;line-height:1.5}
+  .window button.act{border:0;border-radius:12px;padding:8px 14px;cursor:pointer;
+    background:rgba(255,255,255,.7);color:#3d2c14;font-family:inherit;margin:3px}
+  .window button.primary{background:#3d2c14;color:#fff8ec}
+  .window input[type=text]{width:100%;border:1px solid rgba(61,44,20,.25);
+    border-radius:12px;padding:8px 12px;background:rgba(255,255,255,.65);
+    font-family:inherit;margin:6px 0}
+  #taskbar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:50;
+    display:flex;gap:6px;padding:8px 10px;border-radius:20px;
+    background:rgba(255,252,245,.6);backdrop-filter:blur(16px) saturate(1.6);
+    box-shadow:0 18px 40px -18px rgba(60,40,0,.45)}
+  #taskbar button{border:0;border-radius:14px;padding:9px 14px;cursor:pointer;
+    background:transparent;color:#3d2c14;font-family:inherit;font-size:14px}
+  #taskbar button:hover{background:rgba(255,255,255,.7)}
+  .hint{opacity:.75;font-size:13px}
+  ul{list-style:none} li{padding:3px 0}
+</style>
+</head>
+<body>
+<div id="topbar">
+  <span class="logo">💧 R DeX</span>
+  <input id="dex-search" type="text" placeholder="R ne lakho… (share, airdrop on/off, devices)">
+  <span id="dex-status">…</span>
+  <span id="clock"></span>
+</div>
+<div id="desktop"></div>
+<div id="taskbar"></div>
+
+<script>
+"use strict";
+const desktop = document.getElementById("desktop");
+let zTop = 10, pin = "";
+async function apiJson(path, opts){
+  const r = await fetch(path, opts || {});
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+function fmtSize(n){
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n/1024).toFixed(1) + " KB";
+  if (n < 1073741824) return (n/1048576).toFixed(1) + " MB";
+  return (n/1073741824).toFixed(2) + " GB";
+}
+const PANELS = {
+  share:   {title:"💧 R Drop Share", x:40,  y:70},
+  devices: {title:"📱 Devices",      x:450, y:70},
+  media:   {title:"🎵 Media",        x:40,  y:380},
+  photos:  {title:"🖼️ Photos",       x:450, y:380},
+  notes:   {title:"🔔 Notifications",x:860, y:70},
+};
+function openPanel(id){
+  let win = document.getElementById("win-" + id);
+  if (win){ win.style.display = "block"; win.style.zIndex = ++zTop; return win; }
+  const cfg = PANELS[id];
+  win = document.createElement("section");
+  win.className = "window"; win.id = "win-" + id;
+  win.style.left = cfg.x + "px"; win.style.top = cfg.y + "px";
+  win.style.zIndex = ++zTop;
+  const bar = document.createElement("div"); bar.className = "titlebar";
+  bar.innerHTML = "<span></span>";
+  bar.firstChild.textContent = cfg.title;
+  const close = document.createElement("button"); close.textContent = "✕";
+  close.addEventListener("click", ()=>{ win.style.display = "none"; });
+  bar.appendChild(close);
+  const body = document.createElement("div"); body.className = "body";
+  body.id = "body-" + id;
+  win.append(bar, body);
+  desktop.appendChild(win);
+  // Drag by titlebar (mouse + touch), bring to front on click.
+  win.addEventListener("pointerdown", ()=>{ win.style.zIndex = ++zTop; });
+  bar.addEventListener("pointerdown", (e)=>{
+    if (e.target === close) return;
+    const dx = e.clientX - win.offsetLeft, dy = e.clientY - win.offsetTop;
+    const move = (ev)=>{ win.style.left = (ev.clientX - dx) + "px";
+                         win.style.top = Math.max(48, ev.clientY - dy) + "px"; };
+    const up = ()=>{ removeEventListener("pointermove", move);
+                     removeEventListener("pointerup", up); };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  });
+  renderPanel(id, body);
+  return win;
+}
+async function renderPanel(id, body){
+  try {
+    if (id === "share"){
+      const st = await apiJson("/api/desktop/drop-share/status");
+      body.innerHTML = "";
+      const p = document.createElement("p");
+      p.textContent = st.enabled
+        ? "Share ON chhe. File ahi drag kar, ke phone mathi mokal — accept prompt ahi j aavse."
+        : "Share OFF chhe. Upar search ma \"airdrop on\" lakho.";
+      body.appendChild(p);
+      const pick = document.createElement("button");
+      pick.className = "act primary"; pick.textContent = "📁 File phone par moklo";
+      pick.addEventListener("click", ()=>{
+        const input = document.createElement("input");
+        input.type = "file"; input.multiple = true; input.style.display = "none";
+        input.addEventListener("change", async ()=>{
+          const form = new FormData();
+          for (const f of input.files) form.append("files", f, f.name);
+          await fetch("/api/desktop/drop-share/outgoing", {method:"POST", body:form});
+          p.textContent = "Phone par share mokli didhu 🎉 Tya accept karje.";
+          input.remove();
+        });
+        document.body.appendChild(input); input.click();
+      });
+      body.appendChild(pick);
+      const textIn = document.createElement("input");
+      textIn.type = "text"; textIn.placeholder = "Clipboard text phone par moklo…";
+      const sendText = document.createElement("button");
+      sendText.className = "act"; sendText.textContent = "Text moklo";
+      sendText.addEventListener("click", async ()=>{
+        await fetch("/api/desktop/drop-share/outgoing?text=" +
+          encodeURIComponent(textIn.value), {method:"POST", body:new FormData()});
+        p.textContent = "Text phone par mokli didhu 🎉";
+      });
+      body.append(textIn, sendText);
+      for (const offer of (st.pending || [])){
+        const row = document.createElement("p");
+        row.textContent = "💧 " + offer.sender_name + ": " +
+          (offer.files.map(f => f.name + " (" + fmtSize(f.size) + ")").join(", ") || offer.text || "text");
+        const yes = document.createElement("button");
+        yes.className = "act primary"; yes.textContent = "Accept";
+        const no = document.createElement("button");
+        no.className = "act"; no.textContent = "Decline";
+        const decide = async (accept)=>{
+          await apiJson(`/api/desktop/drop-share/offers/${offer.id}/decide`,
+            {method:"POST", headers:{"Content-Type":"application/json"},
+             body:JSON.stringify({accept})});
+          renderPanel("share", body);
+        };
+        yes.addEventListener("click", ()=>decide(true));
+        no.addEventListener("click", ()=>decide(false));
+        body.append(row, yes, no);
+      }
+      for (const peer of (st.peers || [])){
+        const row = document.createElement("p");
+        row.textContent = "💻 Najik: " + peer.name + " (" + peer.platform + ")";
+        body.appendChild(row);
+      }
+    } else if (id === "devices"){
+      const b = await apiJson("/api/desktop/bootstrap");
+      pin = b.pin || pin;
+      body.innerHTML = "";
+      const list = document.createElement("ul");
+      for (const d of (b.devices || [])){
+        const li = document.createElement("li");
+        li.textContent = "• " + d.name + " (" + d.platform + ")" +
+          (d.connected ? " — connected" : "");
+        list.appendChild(li);
+      }
+      if (!(b.devices || []).length)
+        list.innerHTML = "<li>Koi paired device nathi. R bar ma \"pairing\" lakho.</li>";
+      body.appendChild(list);
+    } else if (id === "media"){
+      body.innerHTML = "";
+      const note = document.createElement("p");
+      note.className = "hint"; note.textContent = "Laptop nu media control:";
+      body.appendChild(note);
+      for (const [label, action] of [["⏮ Prev","prev_track"],["⏯ Play/Pause","play_pause"],
+                                     ["⏭ Next","next_track"],["🔉 Vol −","vol_down"],
+                                     ["🔊 Vol +","vol_up"],["🔇 Mute","mute"]]){
+        const btn = document.createElement("button");
+        btn.className = "act"; btn.textContent = label;
+        btn.addEventListener("click", ()=>{
+          if (!pin) return;
+          const ws = new WebSocket(`ws://${location.host}/ws/control?pin=${encodeURIComponent(pin)}`);
+          ws.onopen = ()=>{ ws.send(JSON.stringify({type:"media", action}));
+                            setTimeout(()=>ws.close(), 300); };
+        });
+        body.appendChild(btn);
+      }
+    } else if (id === "photos"){
+      const data = await apiJson("/api/desktop/photos");
+      body.innerHTML = "";
+      const list = document.createElement("ul");
+      for (const ph of (data.photos || []).slice(0, 20)){
+        const li = document.createElement("li");
+        li.textContent = "🖼️ " + ph.name + " (" + fmtSize(ph.size) + ")";
+        list.appendChild(li);
+      }
+      if (!(data.photos || []).length)
+        list.innerHTML = "<li>Photo nathi. Phone mathi Share thi moklo 💧</li>";
+      body.appendChild(list);
+    } else if (id === "notes"){
+      const b = await apiJson("/api/desktop/bootstrap");
+      body.innerHTML = "";
+      const list = document.createElement("ul");
+      for (const n of (b.notifications || []).slice(0, 15)){
+        const li = document.createElement("li");
+        li.textContent = "🔔 " + n.title + " — " + n.body;
+        list.appendChild(li);
+      }
+      if (!(b.notifications || []).length)
+        list.innerHTML = "<li>Koi notification nathi.</li>";
+      body.appendChild(list);
+    }
+  } catch(e){
+    body.textContent = "Mahiti na mali bhai 😅 R Control chalu chhe ne joi le.";
+  }
+}
+// Taskbar launcher
+const taskbar = document.getElementById("taskbar");
+for (const [id, cfg] of Object.entries(PANELS)){
+  const btn = document.createElement("button");
+  btn.textContent = cfg.title;
+  btn.addEventListener("click", ()=>{
+    const win = openPanel(id);
+    renderPanel(id, document.getElementById("body-" + id));
+    win.style.zIndex = ++zTop;
+  });
+  taskbar.appendChild(btn);
+}
+const dropBtn = document.createElement("button");
+dropBtn.textContent = "💧 Drop";
+dropBtn.addEventListener("click", ()=>{ location.href = "/desktop"; });
+taskbar.appendChild(dropBtn);
+// Search bar: share commands + panel shortcuts
+document.getElementById("dex-search").addEventListener("keydown", async (e)=>{
+  if (e.key !== "Enter") return;
+  const t = e.target.value.toLowerCase().trim();
+  e.target.value = "";
+  if (/airdrop|share/.test(t) && /off|bandh/.test(t)){
+    await apiJson("/api/desktop/drop-share/toggle",{method:"POST",
+      headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:false})});
+  } else if (/airdrop|share/.test(t) && /on|chalu/.test(t)){
+    await apiJson("/api/desktop/drop-share/toggle",{method:"POST",
+      headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:true})});
+  }
+  for (const id of Object.keys(PANELS))
+    if (t.includes(id) || (id === "share" && /share|file|photo mokal/.test(t))){
+      openPanel(id); renderPanel(id, document.getElementById("body-" + id));
+    }
+});
+// Drag files anywhere onto DeX -> share to phone (accept on phone).
+addEventListener("dragover", (e)=>e.preventDefault());
+addEventListener("drop", async (e)=>{
+  e.preventDefault();
+  const files = Array.from(e.dataTransfer.files || []);
+  if (!files.length) return;
+  const form = new FormData();
+  for (const f of files) form.append("files", f, f.name);
+  await fetch("/api/desktop/drop-share/outgoing", {method:"POST", body:form});
+  openPanel("share");
+});
+// Clock + status + default panels
+function tick(){
+  document.getElementById("clock").textContent =
+    new Date().toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
+}
+tick(); setInterval(tick, 30000);
+(async ()=>{
+  try {
+    const b = await apiJson("/api/desktop/bootstrap");
+    pin = b.pin || "";
+    document.getElementById("dex-status").textContent =
+      b.hostname + " • v" + b.version;
+  } catch(e){
+    document.getElementById("dex-status").textContent = "R Control bandh chhe";
+  }
+  openPanel("share"); openPanel("devices");
+  setInterval(()=>{
+    const body = document.getElementById("body-share");
+    const win = document.getElementById("win-share");
+    if (body && win && win.style.display !== "none") renderPanel("share", body);
+  }, 5000);
+})();
+</script>
+</body>
+</html>

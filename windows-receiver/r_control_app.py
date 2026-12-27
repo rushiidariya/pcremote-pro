@@ -39,13 +39,15 @@ import uvicorn
 from PIL import Image
 
 from config import LOG_FILE, setup_logger
-from server import CONFIG, ICON_PATH, STATIC_DIR, app, get_live_mobile_dir, share_dir
+from server import (CONFIG, ICON_PATH, STATIC_DIR, app, get_live_mobile_dir,
+                    share_dir, stage_local_paths)
 from updater import check_for_update, download_and_apply_update, get_current_version
 from windows_integration import (
     apply_window_taskbar_icon,
     get_persistent_icon_path,
     open_folder,
     refresh_existing_shortcuts,
+    register_drop_share_context_menu,
     register_windows_uninstaller,
     run_windows_uninstall,
     set_autostart,
@@ -263,6 +265,32 @@ def _start_global_hotkey(api: DropWindowApi) -> None:
     threading.Thread(target=_loop, daemon=True).start()
 
 
+def _share_paths_from_argv() -> list:
+    """Explorer "Send with R" passes: --share "<path>" (once per item)."""
+    paths = []
+    argv = sys.argv[1:]
+    for i, arg in enumerate(argv):
+        if arg == "--share" and i + 1 < len(argv):
+            paths.append(argv[i + 1])
+    return paths
+
+
+def _forward_share_to_running_instance(paths: list, port: int) -> bool:
+    """If R Control is already running, hand it the files and exit —
+    no second instance, no second drop window."""
+    import json as _json
+    import urllib.request
+
+    try:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/api/desktop/drop-share/outgoing-from-paths",
+            data=_json.dumps({"paths": paths}).encode("utf-8"),
+            headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
 def main() -> None:
     if "--uninstall" in sys.argv:
         run_windows_uninstall(quiet="--quiet" in sys.argv)
@@ -279,9 +307,21 @@ def main() -> None:
         set_autostart(True)
 
     port = int(CONFIG["port"])
+    share_paths = _share_paths_from_argv()
+    if share_paths and _forward_share_to_running_instance(share_paths, port):
+        return  # running instance staged it; phone gets the accept prompt
+
+    # Explorer right-click "Send with R" (per-user, no admin).
+    register_drop_share_context_menu(persisted_icon)
+
     runner = ServerRunner()
     runner.start(port)
     time.sleep(0.4)
+    if share_paths:
+        try:
+            stage_local_paths(share_paths)
+        except Exception:
+            logger.exception("Staging --share files failed")
 
     # Seed editable live iPhone UI folder immediately & check GitHub Releases for .exe updates
     try:

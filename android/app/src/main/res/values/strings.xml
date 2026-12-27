@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="accessibility_description">R Control phone control: laptop thi tap, swipe ane type karva mate. Fakt tara approved laptop thi, jyare tu phone par pan on kare tyare j.</string>
+    <string name="widget_r_description">R Control widget: laptop status ane R Drop Share</string>
 </resources>

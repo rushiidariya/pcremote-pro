@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- TV / set-top box / car tab: leanback home row, touch optional.
+         required=false so phones/tablets install exactly as before. -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Auto-update: lets the app ask Android to install a downloaded APK.
          The user still confirms every install in the system installer and
@@ -26,7 +30,33 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Android TV / Airtel Xstream / car desk tab home row -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
         </activity>
+        <!-- R Drop Share: appears in the system share sheet from
+             Gallery / Files / any app, like AirDrop / Quick Share. -->
+        <activity android:name=".ShareActivity" android:exported="true"
+            android:label="Send with R 💧"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter android:label="Send with R 💧">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+        <!-- R home-screen widget -->
+        <receiver android:name=".RWidgetProvider" android:exported="true"
+            android:label="R Control">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/widget_r_info" />
+        </receiver>
         <!-- PackageInstaller result for auto-update; not exported, the
              PendingIntent created by Updater delivers the result. -->
         <receiver android:name=".UpdateInstallReceiver" android:exported="false">

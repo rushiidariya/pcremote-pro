@@ -95,6 +95,12 @@ final class ConnectionManager: ObservableObject {
     private func savePairedPCs() {
         if let data = try? JSONEncoder().encode(pairedPCs) {
             UserDefaults.standard.set(data, forKey: pairedKey)
+            // Mirror for the Share Extension / Widget (App Group), so
+            // "Send with R" in the iOS share sheet knows the paired laptop.
+            let group = UserDefaults(suiteName: "group.com.rcontrol.app")
+            group?.set(data, forKey: pairedKey)
+            group?.set(hostURL, forKey: "pcremote_host")
+            group?.set(pin, forKey: "pcremote_pin")
         }
     }
 
