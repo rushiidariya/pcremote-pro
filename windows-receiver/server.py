@@ -338,6 +338,47 @@ def compute_mobile_live_version() -> str:
     return h.hexdigest()[:12]
 
 
+def _android_update_apk() -> Path | None:
+    """Newest R-Control-Android-vX.Y.Z.apk staged for paired devices."""
+    import re
+    roots = [APP_DATA_DIR / "android-update",
+             Path.home() / "Downloads" / "r-tv-serve",
+             Path(__file__).resolve().parent / "android-update"]
+    best = None
+    for root in roots:
+        if not root.exists():
+            continue
+        for f in root.glob("R-Control-Android-v*.apk"):
+            m = re.match(r"R-Control-Android-v(\d+)\.(\d+)\.(\d+)\.apk$", f.name)
+            if m:
+                ver = tuple(int(x) for x in m.groups())
+                if best is None or ver > best[0]:
+                    best = (ver, f)
+    return best[1] if best else None
+
+
+@app.get("/api/android-update")
+async def android_update_manifest() -> JSONResponse:
+    apk = _android_update_apk()
+    if apk is None:
+        return JSONResponse({"available": False}, status_code=404)
+    import re
+    version = re.search(r"-v([0-9.]+)\.apk$", apk.name).group(1)
+    digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+    return JSONResponse({"available": True, "version": version, "name": apk.name,
+                         "size": apk.stat().st_size, "digest": f"sha256:{digest}"},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/android-update/apk")
+async def android_update_apk_file() -> FileResponse:
+    apk = _android_update_apk()
+    if apk is None:
+        raise HTTPException(status_code=404, detail="No Android update staged")
+    return FileResponse(apk, media_type="application/vnd.android.package-archive",
+                        filename=apk.name)
+
+
 @app.get("/api/mobile-version")
 async def mobile_live_version() -> JSONResponse:
     return JSONResponse(

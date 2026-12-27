@@ -136,9 +136,9 @@ class AgentService : Service() {
         "screen_start", "screen_stop", "screenshot" -> "screen"
         "tap", "swipe", "long_press", "text", "key", "global" -> "input"
         "notif_list", "notif_reply", "notif_dismiss" -> "notifications"
-        "file_list", "file_get", "file_put" -> "files"
+        "file_list", "file_get", "file_put", "file_delete_installers" -> "files"
         "clipboard_get", "clipboard_set" -> "clipboard"
-        "device_info", "find_phone", "lock_phone", "ring_stop" -> "device"
+        "device_info", "find_phone", "lock_phone", "ring_stop", "app_list", "app_launch", "volume" -> "device"
         else -> null
     }
 
@@ -209,10 +209,38 @@ class AgentService : Service() {
             "file_list" -> listFiles()
             "file_get" -> fileGet(p.optLong("id"))
             "file_put" -> filePut(p.optString("name"), p.optString("data_b64"))
+            "file_delete_installers" -> com.rcontrol.android.FileCleaner.clean(this)
+            "app_list" -> appList()
+            "app_launch" -> appLaunch(p.optString("package"))
+            "volume" -> volume(p.optString("action"))
             else -> throw Exception("Unknown command $type")
         }
     }
 
+    private fun appList(): JSONArray {
+        val arr = JSONArray()
+        packageManager.getInstalledApplications(0)
+            .filter { packageManager.getLaunchIntentForPackage(it.packageName) != null ||
+                packageManager.getLeanbackLaunchIntentForPackage(it.packageName) != null }
+            .take(200).forEach { arr.put(JSONObject()
+                .put("package", it.packageName)
+                .put("label", packageManager.getApplicationLabel(it).toString())) }
+        return arr
+    }
+    private fun appLaunch(pkg: String): String {
+        val i = packageManager.getLeanbackLaunchIntentForPackage(pkg)
+            ?: packageManager.getLaunchIntentForPackage(pkg)
+            ?: throw Exception("App na mali bhai: $pkg")
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(i); return "kholyu: $pkg"
+    }
+    private fun volume(action: String): Int {
+        val am = getSystemService(AudioManager::class.java)
+        val dir = when (action) { "up" -> AudioManager.ADJUST_RAISE
+            "down" -> AudioManager.ADJUST_LOWER; "mute" -> AudioManager.ADJUST_TOGGLE_MUTE
+            else -> throw Exception("volume action up/down/mute") }
+        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI)
+        return am.getStreamVolume(AudioManager.STREAM_MUSIC)
+    }
     // ---- clipboard (honest limit: Android 10+ blocks background READ;
     // get works only while R Control is in foreground; set always works) ----
     private fun clipboardGet(): String {

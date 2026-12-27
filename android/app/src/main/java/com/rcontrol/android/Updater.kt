@@ -63,8 +63,38 @@ object Updater {
         0L
     }
 
-    /** Blocking network check; call off the UI thread. */
+    /** Paired-laptop manifest first (fast, LAN), then GitHub. */
     fun check(context: Context): Result {
+        checkLaptop(context)?.let { return it }
+        return checkGitHub(context)
+    }
+
+    private fun checkLaptop(context: Context): Result? {
+        val host = context.getSharedPreferences("rcontrol", Context.MODE_PRIVATE)
+            .getString("host", "")?.trim().orEmpty()
+        if (host.isBlank()) return null
+        return try {
+            val conn = (URL("http://$host/api/android-update").openConnection()
+                as HttpURLConnection).apply {
+                connectTimeout = 4000; readTimeout = 8000
+                setRequestProperty("User-Agent", "R-Control-Android/${currentVersion(context)}")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val json = JSONObject(conn.inputStream.bufferedReader().readText())
+            val version = json.optString("version")
+            val name = json.optString("name")
+            if (!UpdateLogic.isNewer(version, currentVersion(context))) return null
+            if (UpdateLogic.assetVersion(name) != version) return null
+            val asset = UpdateLogic.Asset(name, "http://$host/api/android-update/apk",
+                json.optLong("size", -1), json.optString("digest").ifBlank { null })
+            if (asset.size <= 0 || asset.size > UpdateLogic.MAX_APK_BYTES) return null
+            Result.UpdateAvailable(UpdateLogic.UpdateOffer(version, asset),
+                "Paired laptop par thi update 💧")
+        } catch (_: Exception) { null }
+    }
+
+    /** Blocking network check; call off the UI thread. */
+    fun checkGitHub(context: Context): Result {
         val current = currentVersion(context)
         val json = try {
             val conn = (URL(UpdateLogic.LATEST_RELEASE_API).openConnection()
@@ -113,7 +143,7 @@ object Updater {
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 when (result) {
-                    is Result.UpdateAvailable -> promptUpdate(activity, result)
+                    is Result.UpdateAvailable -> downloadAndInstall(activity, result.offer)
                     is Result.UpToDate -> if (manual) {
                         val msg = if (result.hasApk) {
                             "Tu latest version par j chhe bhai 👍🏻 (${currentVersion(activity)})"
@@ -135,6 +165,17 @@ object Updater {
                             .show()
                     }
                 }
+            }
+        }
+    }
+
+    /** Periodic background check while app alive: every 6 hours. */
+    fun startPeriodicCheck(activity: Activity) {
+        thread {
+            while (!activity.isFinishing && !activity.isDestroyed) {
+                Thread.sleep(6 * 60 * 60 * 1000L)
+                if (!activity.isFinishing && !activity.isDestroyed)
+                    checkAndPrompt(activity, manual = false)
             }
         }
     }
@@ -221,7 +262,11 @@ object Updater {
         onProgress: (Int) -> Unit
     ): File {
         val asset = offer.asset
-        if (!UpdateLogic.isAllowedDownloadUrl(asset.downloadUrl, asset.name)) {
+        val laptopHost = context.getSharedPreferences("rcontrol", Context.MODE_PRIVATE)
+            .getString("host", "")?.trim().orEmpty()
+        val laptopUrl = laptopHost.isNotBlank() &&
+            asset.downloadUrl == "http://$laptopHost/api/android-update/apk"
+        if (!laptopUrl && !UpdateLogic.isAllowedDownloadUrl(asset.downloadUrl, asset.name)) {
             throw Exception("Download URL allowlist ma nathi — roki didhu.")
         }
         val expectedSha = UpdateLogic.expectedSha256(asset.digest)
