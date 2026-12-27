@@ -81,12 +81,31 @@
   #chat .me span{display:inline-block;background:rgba(255,255,255,.55);border-radius:18px;padding:8px 14px}
   #chat .r{margin:10px 0}
   #chat .r span{display:inline-block;background:rgba(255,252,245,.45);border-radius:18px;padding:8px 14px}
+  /* R Drop Share panel: only appears when told "share" or a share
+     offer arrives — no permanent extra buttons (2026-12-25 rule). */
+  #share-panel{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);
+    width:min(620px,92vw);z-index:5;padding:16px 18px;border-radius:22px;display:none;
+    background:rgba(255,252,245,.72);backdrop-filter:blur(16px) saturate(1.6);
+    -webkit-backdrop-filter:blur(16px) saturate(1.6);
+    box-shadow:inset 0 1px 1px rgba(255,255,255,.9),0 18px 40px -18px rgba(60,40,0,.45);
+    color:#3d2c14;font-size:15px;line-height:1.45}
+  #share-panel.show{display:block}
+  #share-panel .share-title{font-weight:700;margin-bottom:6px}
+  #share-panel .share-row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+  #share-panel button{border:0;border-radius:14px;padding:9px 16px;cursor:pointer;
+    background:rgba(255,255,255,.65);color:#3d2c14;font-family:inherit;font-size:14px}
+  #share-panel button.primary{background:#3d2c14;color:#fff8ec}
+  #share-panel input[type=text]{flex:1;min-width:160px;border:1px solid rgba(61,44,20,.25);
+    border-radius:12px;padding:8px 12px;background:rgba(255,255,255,.6);font-family:inherit}
+  #share-panel progress{width:100%;margin-top:10px;display:none}
+  #share-panel .share-device{width:100%;text-align:left}
 </style>
 </head>
 <body class="state-float">
 <canvas id="gl"></canvas>
 <div id="chat"></div>
 <div id="reply"></div>
+<div id="share-panel"></div>
 <div id="bar"><input id="inp" type="text" autocomplete="off" placeholder="R ne lakho, badhu aamathi j thase..."></div>
 
 <script>
@@ -149,7 +168,7 @@ document.addEventListener("pointerdown", (e)=>{
     dragMoved = false;
     return;
   }
-  if (e.target.closest("#bar,#chat,#reply")) return; // inside: bandh nahi
+  if (e.target.closest("#bar,#chat,#reply,#share-panel")) return; // inside: bandh nahi
   replyEl.classList.remove("show");
   setState("float");
 });
@@ -343,6 +362,26 @@ async function rReply(text){
     } catch(e){ return "Watch message na gayo bhai 😅"; }
   }
 
+
+  /* --- R Drop Share: AirDrop/HarmonyOS-style nearby sharing --- */
+  if (/(airdrop|quick ?share|drop share|share)/.test(t) && /(off|bandh|stop)/.test(t)){
+    try { await apiJson("/api/desktop/drop-share/toggle",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:false})});
+      return "Done bhai 👍🏻 R Drop Share OFF. Have koi file mokli nahi shake. Chalu karvu hoy to \"airdrop on\" lakhi deje.";
+    } catch(e){ return "Na thayu bhai 😅"; }
+  }
+  if (/(airdrop|quick ?share|drop share)/.test(t) && /(on|chalu|start)/.test(t)){
+    try { await apiJson("/api/desktop/drop-share/toggle",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({enabled:true})});
+      return "Done bhai 💧 R Drop Share ON. Phone mathi Share tab ma file pasand kar, ahi accept nu puchhis.";
+    } catch(e){ return "Na thayu bhai 😅"; }
+  }
+  if (/\b(dex|desktop mode|moto screen|big screen)\b/.test(t)){
+    window.open("/dex", "_blank");
+    return "R DeX kholi didhu bhai 🖥️ Moto screen par windowed panels — share, devices, media, photos badhu tya.";
+  }
+  if (/^(share|file mokal|file moklo|photo mokal|airdrop|quick ?share|drop share)$/.test(t.trim()) || /share kar/.test(t)){
+    openSharePanel([]);
+    return "Share panel kholi didhu bhai 💧 File pasand kar ke drop par drag kar, pachhi device pasand karje.";
+  }
   /* --- pairing / PIN / QR: QR lives in the legacy full UI --- */
   if (/(pairing|pair|qr|\bpin\b|iphone connect|phone connect)/.test(t)){
     try {
@@ -384,7 +423,7 @@ async function rReply(text){
     return "Junu full UI kholi didhu bhai 👍🏻 Badha features tya chhe — PC Remote, pairing/QR, settings, badhu. Bandh karvu hoy to e window bandh kari deje, drop ahi j rehshe 💧";
   }
   if (/(help|madad|su thai|shu thai|commands?)/.test(t)){
-    return "Badhu aamathi j thase bhai 💧 Try kar: \"set email\", \"devices\", \"pending\", \"approve <id>\", \"remove device <id>\", \"ssh on/off\", \"pairing\", \"phone status\", \"phone screen on\", \"phone open\", \"phone kill\", \"watch message …\", \"update check\", \"wallpaper badal\", \"full screen\", \"legacy\", \"close the water drop\".";
+    return "Badhu aamathi j thase bhai 💧 Try kar: \"set email\", \"devices\", \"pending\", \"approve <id>\", \"remove device <id>\", \"ssh on/off\", \"pairing\", \"phone status\", \"phone screen on\", \"phone open\", \"phone kill\", \"watch message …\", \"share\", \"airdrop on/off\", \"update check\", \"wallpaper badal\", \"full screen\", \"legacy\", \"close the water drop\".";
   }
   if (/feature/.test(t) && /(add|nakh|umero|kadhi|remove|delete)/.test(t))
     return "Feature nu kaam hu jate code badli ne nahi kari shaku bhai 😅 Doraemon ne kehje, e banavi ne update mokalshe — pachhi \"update kar\" lakhi deje.";
@@ -450,6 +489,173 @@ inp.addEventListener("keydown", async (e)=>{
   showReply(ans);
 });
 
+
+/* ---------- R Drop Share panel + accept prompt ----------
+   No permanent buttons: panel opens only when told "share", when a
+   non-image file is dragged onto the drop, or when a paired device
+   sends a share offer (accept/decline prompt, AirDrop-style). */
+const sharePanel = document.getElementById("share-panel");
+let shareFiles = [];
+function fmtShareSize(n){
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n/1024).toFixed(1) + " KB";
+  if (n < 1073741824) return (n/1048576).toFixed(1) + " MB";
+  return (n/1073741824).toFixed(2) + " GB";
+}
+function closeSharePanel(){ sharePanel.classList.remove("show"); shareFiles = []; }
+async function openSharePanel(files){
+  shareFiles = Array.from(files || []);
+  if (state === "float" || state === "hidden") setState("bar");
+  sharePanel.classList.add("show");
+  sharePanel.innerHTML = "";
+  const title = document.createElement("div"); title.className = "share-title";
+  title.textContent = "💧 R Drop Share — kone mokalvu chhe?";
+  sharePanel.appendChild(title);
+  const list = document.createElement("div");
+  list.textContent = shareFiles.length
+    ? shareFiles.map(f => `${f.name} (${fmtShareSize(f.size)})`).join(", ")
+    : "File pasand kar, ke file ne drop par drag kar.";
+  sharePanel.appendChild(list);
+  const pickRow = document.createElement("div"); pickRow.className = "share-row";
+  const pick = document.createElement("button"); pick.textContent = "📁 File pasand kar";
+  pick.addEventListener("click", ()=>{
+    const input = document.createElement("input");
+    input.type = "file"; input.multiple = true; input.style.display = "none";
+    input.addEventListener("change", ()=>{ openSharePanel(input.files); input.remove(); });
+    document.body.appendChild(input); input.click();
+  });
+  const textIn = document.createElement("input");
+  textIn.type = "text"; textIn.placeholder = "Text / clipboard (optional)";
+  textIn.id = "share-text-in";
+  pickRow.append(pick, textIn);
+  sharePanel.appendChild(pickRow);
+  const devices = document.createElement("div"); devices.className = "share-row";
+  sharePanel.appendChild(devices);
+  const status = document.createElement("div"); status.id = "share-panel-status";
+  sharePanel.appendChild(status);
+  const progress = document.createElement("progress");
+  progress.max = 1; progress.value = 0; progress.id = "share-panel-progress";
+  sharePanel.appendChild(progress);
+  const closeRow = document.createElement("div"); closeRow.className = "share-row";
+  const close = document.createElement("button"); close.textContent = "Bandh kar";
+  close.addEventListener("click", closeSharePanel);
+  closeRow.appendChild(close); sharePanel.appendChild(closeRow);
+
+  const phoneBtn = document.createElement("button");
+  phoneBtn.className = "share-device primary";
+  phoneBtn.textContent = "📱 Mara phone par (R app ma accept thase)";
+  phoneBtn.addEventListener("click", ()=>sendShareToPhone(status, progress));
+  devices.appendChild(phoneBtn);
+  try {
+    const st = await apiJson("/api/desktop/drop-share/status");
+    for (const peer of (st.peers || [])){
+      const b = document.createElement("button");
+      b.className = "share-device";
+      b.textContent = `💻 ${peer.name} (${peer.platform})` +
+        (peer.drop_share_enabled ? "" : " — share OFF chhe");
+      b.disabled = !peer.drop_share_enabled;
+      b.addEventListener("click", ()=>sendShareToPeer(peer, status, progress));
+      devices.appendChild(b);
+    }
+    if (!(st.peers || []).length){
+      const hint = document.createElement("div");
+      hint.textContent = "Najik ma biju R laptop dekhayu nahi. Phone par mokalvu hoy to upar nu button dabav.";
+      devices.appendChild(hint);
+    }
+  } catch(e) {}
+}
+async function sendShareToPhone(status, progress){
+  const text = (document.getElementById("share-text-in") || {}).value || "";
+  if (!shareFiles.length && !text.trim()){ status.textContent = "Pehla file pasand kar bhai 💧"; return; }
+  const form = new FormData();
+  for (const f of shareFiles) form.append("files", f, f.name);
+  status.textContent = "Phone par moklu chhu… tya accept karje 👍🏻";
+  try {
+    const r = await fetch("/api/desktop/drop-share/outgoing?text=" + encodeURIComponent(text),
+      {method:"POST", body:form});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    status.textContent = "Phone par share pahonchi gayu bhai 🎉 Tya Share tab ma Accept dabav etle download thase.";
+    showReply("Phone par share mokli didhu bhai 💧 Tya accept karje.");
+  } catch(e){ status.textContent = "Na gayu bhai 😅 Farethi try karje."; }
+}
+async function sendShareToPeer(peer, status, progress){
+  const text = (document.getElementById("share-text-in") || {}).value || "";
+  if (!shareFiles.length && !text.trim()){ status.textContent = "Pehla file pasand kar bhai 💧"; return; }
+  const pin = prompt(peer.name + " no pairing PIN nakho (e laptop par \"pairing\" lakhi ne malshe):");
+  if (!pin) return;
+  const base = `http://${peer.ip}:${peer.port}`;
+  try {
+    status.textContent = peer.name + " ne puchhu chhu… tya accept karavje 👍🏻";
+    const meta = shareFiles.map(f => ({name:f.name, size:f.size}));
+    const offer = await (await fetch(`${base}/api/drop-share/offers?pin=${encodeURIComponent(pin)}`, {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({sender_name:"R laptop", sender_platform:"Windows", files:meta, text})
+    })).json();
+    let st = offer.status;
+    for (let i=0; i<60 && st === "pending"; i++){
+      await new Promise(r=>setTimeout(r,2000));
+      st = (await (await fetch(`${base}/api/drop-share/offers/${offer.id}?pin=${encodeURIComponent(pin)}`)).json()).status;
+    }
+    if (st === "declined"){ status.textContent = "Tya decline thai gayu bhai 😅"; return; }
+    if (st !== "accepted" && st !== "completed"){ status.textContent = "Accept no jawab na malyo bhai ⏳"; return; }
+    progress.style.display = "block";
+    for (let i=0; i<shareFiles.length; i++){
+      status.textContent = "Moklu chhu: " + shareFiles[i].name + "…";
+      await new Promise((resolve, reject)=>{
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `${base}/api/drop-share/offers/${offer.id}/files/${i}?pin=${encodeURIComponent(pin)}`);
+        xhr.upload.onprogress = (e)=>{ if (e.lengthComputable) progress.value = (i + e.loaded/e.total) / shareFiles.length; };
+        xhr.onload = ()=> xhr.status < 300 ? resolve() : reject(new Error("HTTP " + xhr.status));
+        xhr.onerror = ()=>reject(new Error("network"));
+        const form = new FormData(); form.append("file", shareFiles[i], shareFiles[i].name);
+        xhr.send(form);
+      });
+    }
+    progress.value = 1;
+    status.textContent = "Badhu " + peer.name + " par pahonchi gayu bhai 🎉";
+  } catch(e){ status.textContent = "Na gayu bhai 😅 PIN ane same Wi-Fi joi le."; }
+}
+/* Incoming offer prompt: poll while the drop page is alive. */
+const shownOffers = new Set();
+async function pollShareOffers(){
+  try {
+    const st = await apiJson("/api/desktop/drop-share/status");
+    for (const offer of (st.pending || [])){
+      if (shownOffers.has(offer.id)) continue;
+      shownOffers.add(offer.id);
+      if (state === "hidden") setState("float");
+      sharePanel.classList.add("show");
+      sharePanel.innerHTML = "";
+      const title = document.createElement("div"); title.className = "share-title";
+      title.textContent = "💧 " + offer.sender_name + " file mokle chhe";
+      const detail = document.createElement("div");
+      detail.textContent = offer.files.length
+        ? offer.files.map(f => `${f.name} (${fmtShareSize(f.size)})`).join(", ")
+        : ("Text: " + (offer.text || ""));
+      const row = document.createElement("div"); row.className = "share-row";
+      const yes = document.createElement("button"); yes.className = "primary"; yes.textContent = "Accept";
+      const no = document.createElement("button"); no.textContent = "Decline";
+      row.append(yes, no);
+      sharePanel.append(title, detail, row);
+      const decide = async (accept)=>{
+        yes.disabled = no.disabled = true;
+        try {
+          await apiJson(`/api/desktop/drop-share/offers/${offer.id}/decide`,
+            {method:"POST", headers:{"Content-Type":"application/json"},
+             body:JSON.stringify({accept})});
+          detail.textContent = accept
+            ? "Accept kari didhu bhai 👍🏻 File aave chhe… photo Pictures\\R Control ma, biju Downloads\\R Control ma jashe."
+            : "Decline kari didhu bhai 👍🏻";
+          setTimeout(closeSharePanel, accept ? 6000 : 2500);
+        } catch(e){ detail.textContent = "Na thayu bhai 😅 Offer expire thai gayu hashe."; }
+      };
+      yes.addEventListener("click", ()=>decide(true));
+      no.addEventListener("click", ()=>decide(false));
+    }
+  } catch(e) {}
+}
+setInterval(pollShareOffers, 3000);
+pollShareOffers();
 
 /* ---------- mini water-drop cursor ----------
    Cursor is NOT a separate 2D drawing. It is a sphere SDF inside the
@@ -743,8 +949,17 @@ window.__rWallpaperReset = () => {
 addEventListener("dragover", (e) => e.preventDefault());
 addEventListener("drop", (e) => {
   e.preventDefault();
-  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-  if (f) useWallpaperFile(f);
+  const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+  if (!files.length) return;
+  const panelOpen = document.getElementById("share-panel").classList.contains("show");
+  const onlyOneImage = files.length === 1 && /^image\//.test(files[0].type);
+  if (panelOpen || !onlyOneImage){
+    /* R Drop Share: file drop par nakho etle share panel khule.
+       Ekli image nakho to juni rite wallpaper bane (2026-12-25 rule). */
+    openSharePanel(files);
+  } else {
+    useWallpaperFile(files[0]);
+  }
 });
 addEventListener("paste", (e) => {
   const items = (e.clipboardData && e.clipboardData.files) || [];

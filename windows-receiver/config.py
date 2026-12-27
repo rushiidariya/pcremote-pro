@@ -55,6 +55,14 @@ def default_config() -> Dict[str, Any]:
         "pin": os.environ.get("RCONTROL_PIN", f"{secrets.randbelow(900000) + 100000}"),
         "share_dir": str(Path.home() / "Downloads" / "RControl"),
         "photos_dir": str(Path.home() / "Pictures"),
+        # R Drop Share (AirDrop/HarmonyOS-style nearby sharing).
+        # Paired devices only + receiver accept prompt, so ON by
+        # default is safe; "airdrop off" in the R bar turns it off.
+        "drop_share": {
+            "enabled": True,
+            "photos_dir": str(Path.home() / "Pictures" / "R Control"),
+            "downloads_dir": str(Path.home() / "Downloads" / "R Control"),
+        },
         "airplay_exe_path": "",
         "ssh": {
             "enabled": False,  # off by default; toggle in desktop UI

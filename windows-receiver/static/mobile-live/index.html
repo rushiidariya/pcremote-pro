@@ -73,6 +73,7 @@
         <button class="tab-btn" data-tab="tab-gestures" type="button">Gestures</button>
         <button class="tab-btn" data-tab="tab-keyboard" type="button">Keyboard</button>
         <button class="tab-btn" data-tab="tab-media" type="button">Media</button>
+        <button class="tab-btn" data-tab="tab-share" type="button">💧 Share</button>
       </nav>
     </div>
 
@@ -151,6 +152,19 @@
           <button class="action-btn" data-power="sleep" type="button">🌙 Sleep</button>
           <button class="action-btn danger" data-power="shutdown" type="button">⏻ Off</button>
         </div>
+      </div>
+
+      <!-- Tab 5: R Drop Share (AirDrop / HarmonyOS-style) -->
+      <div id="tab-share" class="tab-panel">
+        <div id="share-inbox"></div>
+        <p class="live-hint">Photo, video, file ke text laptop par moklo — laptop par accept thase pachhi j jashe, AirDrop jem 💧</p>
+        <input id="share-files" type="file" multiple style="width:100%;margin:8px 0" />
+        <div class="kb-input-row">
+          <input id="share-text" type="text" placeholder="Text / clipboard mokalvu hoy to ahi lakho…" autocomplete="off" />
+        </div>
+        <button id="share-send" class="action-btn primary" type="button" style="width:100%;margin-top:10px">💧 Laptop par moklo</button>
+        <div id="share-status" class="live-hint" style="margin-top:10px"></div>
+        <progress id="share-progress" value="0" max="1" style="width:100%;display:none"></progress>
       </div>
     </div>
   </section>

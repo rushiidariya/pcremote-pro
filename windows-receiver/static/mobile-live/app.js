@@ -510,6 +510,139 @@
     } catch (_) {}
   }
 
+
+  /* ---------- R Drop Share (AirDrop / HarmonyOS-style) ----------
+     Phone -> laptop: create offer (names+sizes only), wait for the
+     laptop accept prompt, then upload with progress.
+     Laptop -> phone: poll inbox, accept/decline here, then download. */
+  const shareStatus = document.getElementById("share-status");
+  const shareProgress = document.getElementById("share-progress");
+  function shareSay(msg){ if (shareStatus) shareStatus.textContent = msg; }
+  function fmtSize(n){
+    if (n < 1024) return n + " B";
+    if (n < 1048576) return (n/1024).toFixed(1) + " KB";
+    if (n < 1073741824) return (n/1048576).toFixed(1) + " MB";
+    return (n/1073741824).toFixed(2) + " GB";
+  }
+  async function sha256Hex(file){
+    try {
+      const buf = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,"0")).join("");
+    } catch (_) { return ""; }
+  }
+  function uploadWithProgress(url, file, onProgress){
+    return new Promise((resolve, reject)=>{
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", url);
+      xhr.upload.onprogress = (e)=>{ if (e.lengthComputable) onProgress(e.loaded/e.total); };
+      xhr.onload = ()=> (xhr.status >= 200 && xhr.status < 300)
+        ? resolve(JSON.parse(xhr.responseText || "{}"))
+        : reject(new Error("HTTP " + xhr.status));
+      xhr.onerror = ()=>reject(new Error("network"));
+      const form = new FormData();
+      form.append("file", file, file.name);
+      xhr.send(form);
+    });
+  }
+  const shareSendBtn = document.getElementById("share-send");
+  if (shareSendBtn) shareSendBtn.addEventListener("click", async ()=>{
+    const input = document.getElementById("share-files");
+    const files = Array.from(input.files || []);
+    const text = document.getElementById("share-text").value.trim();
+    if (!files.length && !text){ shareSay("Pehla photo/file pasand kar bhai, ke text lakho 💧"); return; }
+    shareSendBtn.disabled = true;
+    try {
+      shareSay("Laptop ne puchhu chhu… tya accept karje 👍🏻");
+      const meta = [];
+      for (const f of files) meta.push({name:f.name, size:f.size, sha256: await sha256Hex(f)});
+      const res = await fetch(`/api/drop-share/offers?pin=${encodeURIComponent(PIN)}`, {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({sender_name:"Rushi's iPhone", sender_platform:"iOS", files:meta, text})
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const offer = await res.json();
+      // Wait for laptop accept/decline (offer expires in 2 min).
+      let status = offer.status;
+      for (let i=0; i<60 && status === "pending"; i++){
+        await new Promise(r=>setTimeout(r,2000));
+        const st = await (await fetch(`/api/drop-share/offers/${offer.id}?pin=${encodeURIComponent(PIN)}`)).json();
+        status = st.status;
+      }
+      if (status === "declined"){ shareSay("Laptop par decline thai gayu bhai 😅"); return; }
+      if (status !== "accepted" && status !== "completed"){ shareSay("Accept no jawab na malyo bhai, farethi try karje ⏳"); return; }
+      if (!files.length){ shareSay("Text laptop par pahonchi gayu bhai 🎉"); return; }
+      shareProgress.style.display = "block";
+      for (let i=0; i<files.length; i++){
+        shareSay(`Moklu chhu: ${files[i].name} (${fmtSize(files[i].size)})…`);
+        await uploadWithProgress(
+          `/api/drop-share/offers/${offer.id}/files/${i}?pin=${encodeURIComponent(PIN)}`,
+          files[i], (frac)=>{ shareProgress.value = (i + frac) / files.length; });
+      }
+      shareProgress.value = 1;
+      shareSay("Badhu laptop par pahonchi gayu bhai 🎉 Photo Pictures\\R Control ma, file Downloads\\R Control ma.");
+      haptic("success");
+    } catch (e) {
+      shareSay("Na gayu bhai 😅 Laptop chalu chhe ane same Wi-Fi par chhe ne joi le.");
+    } finally {
+      shareSendBtn.disabled = false;
+      setTimeout(()=>{ shareProgress.style.display = "none"; shareProgress.value = 0; }, 3000);
+    }
+  });
+
+  /* Laptop -> phone inbox: accept prompt + download */
+  const shareInbox = document.getElementById("share-inbox");
+  const seenInbox = new Set();
+  async function pollShareInbox(){
+    if (!shareInbox || !PIN) return;
+    try {
+      const data = await (await fetch(`/api/drop-share/inbox?pin=${encodeURIComponent(PIN)}`)).json();
+      for (const share of (data.shares || [])){
+        if (share.status !== "pending" || seenInbox.has(share.id)) continue;
+        seenInbox.add(share.id);
+        const card = document.createElement("div");
+        card.className = "control-row";
+        const names = share.files.map(f=>`${f.name} (${fmtSize(f.size)})`).join(", ");
+        card.innerHTML = `<p class="live-hint">💧 <strong></strong> mathi share aavyu chhe: <span></span></p>`;
+        card.querySelector("strong").textContent = share.sender_name;
+        card.querySelector("span").textContent = names || share.text || "text";
+        const row = document.createElement("div"); row.className = "btn-grid-2";
+        const yes = document.createElement("button"); yes.className = "action-btn primary"; yes.textContent = "Accept";
+        const no = document.createElement("button"); no.className = "action-btn"; no.textContent = "Decline";
+        row.append(yes, no); card.appendChild(row);
+        shareInbox.appendChild(card);
+        haptic("success");
+        no.addEventListener("click", async ()=>{
+          await fetch(`/api/drop-share/inbox/${share.id}/decide?pin=${encodeURIComponent(PIN)}`,
+            {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({accept:false})});
+          card.remove();
+        });
+        yes.addEventListener("click", async ()=>{
+          yes.disabled = no.disabled = true;
+          await fetch(`/api/drop-share/inbox/${share.id}/decide?pin=${encodeURIComponent(PIN)}`,
+            {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({accept:true})});
+          if (share.text && !share.files.length){
+            shareSay("Text malyu bhai: " + share.text);
+            card.remove(); return;
+          }
+          for (let i=0; i<share.files.length; i++){
+            shareSay(`Download thay chhe: ${share.files[i].name}…`);
+            const blob = await (await fetch(
+              `/api/drop-share/inbox/${share.id}/files/${i}?pin=${encodeURIComponent(PIN)}`)).blob();
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = share.files[i].name;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(()=>URL.revokeObjectURL(a.href), 10000);
+          }
+          shareSay("Download thai gayu bhai 🎉");
+          card.remove();
+        });
+      }
+    } catch (_) {}
+  }
+  pollShareInbox();
+  setInterval(pollShareInbox, 6000);
+
   connectWS();
   checkLiveVersion();
   setInterval(checkLiveVersion, 3500);

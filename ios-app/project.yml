@@ -19,6 +19,7 @@ targets:
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: RControl.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     info:
       path: Info.plist
@@ -33,6 +34,10 @@ targets:
         NSLocalNetworkUsageDescription: "Used to auto-discover and connect to your Windows R Control PCs over Wi-Fi, USB, or Bluetooth PAN."
         NSBluetoothAlwaysUsageDescription: "Used to discover and connect to your Windows PC over Bluetooth."
         UILaunchScreen: {}
+        CFBundleURLTypes:
+          - CFBundleURLName: com.rcontrol.app
+            CFBundleURLSchemes:
+              - rcontrol
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown
@@ -43,3 +48,68 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+
+    dependencies:
+      - target: RShareExtension
+        embed: true
+      - target: RWidget
+        embed: true
+  RShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rcontrol.app.ShareExtension
+        PRODUCT_NAME: RShareExtension
+        MARKETING_VERSION: "3.6.0"
+        CURRENT_PROJECT_VERSION: "8"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
+        SKIP_INSTALL: YES
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Send with R
+        CFBundleShortVersionString: "3.6.0"
+        CFBundleVersion: "8"
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: "Used to send files to your paired R Control laptop over Wi-Fi."
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsFileWithMaxCount: 20
+              NSExtensionActivationSupportsImageWithMaxCount: 20
+              NSExtensionActivationSupportsMovieWithMaxCount: 20
+              NSExtensionActivationSupportsText: true
+  RWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: RWidget
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.rcontrol.app.RWidget
+        PRODUCT_NAME: RWidget
+        MARKETING_VERSION: "3.6.0"
+        CURRENT_PROJECT_VERSION: "8"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: RWidget/RWidget.entitlements
+        SKIP_INSTALL: YES
+    info:
+      path: RWidget/Info.plist
+      properties:
+        CFBundleDisplayName: R Control
+        CFBundleShortVersionString: "3.6.0"
+        CFBundleVersion: "8"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

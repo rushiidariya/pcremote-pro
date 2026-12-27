@@ -65,3 +65,23 @@ R Control now opens only as a small floating round water drop (no full window, n
 - Drag the drop to move it. Outside click closes the bar back to the drop.
 
 Security: the desktop API (`/api/desktop/*` — PIN, SSH, settings, updater, email-login approvals and device management) only answers localhost callers, so only the laptop can approve or remove devices; passwords are PBKDF2-hashed and device tokens SHA-256-hashed at rest; the updater only downloads installers from this repo's own GitHub releases; file uploads are capped at 1 GiB.
+
+## R Drop Share (AirDrop / HarmonyOS-style) + R Ecosystem
+Nearby file sharing between paired R devices: pick a file, nearby
+devices appear, receiver accepts, then it transfers with progress —
+photos to `Pictures\R Control`, files to `Downloads\R Control`, text
+saved as `.txt`, nothing auto-opens. Tell R `share` / `airdrop on` /
+`airdrop off`, drag a file onto the drop, right-click in Explorer →
+**Send with R 💧**, or share from any app on Android/iPhone
+(share-sheet target / Share Extension). Paired devices only, accept
+prompt always, size/disk/rate limits. Full design + security:
+`docs/r-drop-share.md`.
+Widgets on every platform (Windows drop, Android App Widget, iPhone
+WidgetKit, Linux/Kali floating widget, Wear OS tile, TV leanback)
+and the honest per-platform feature matrix: `docs/r-ecosystem.md`.
+**R DeX:** tell R `dex` for a Samsung DeX-style desktop workspace on
+the big screen — windowed R panels (share, devices, media, photos,
+notifications), taskbar, drag-to-share. It is the R workspace +
+continuity layer, not full Android-app DeX parity (that needs Samsung
+firmware/Android desktop APIs; iPhone cannot do it). See
+`docs/r-ecosystem.md`.
