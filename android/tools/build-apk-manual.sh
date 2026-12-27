@@ -5,10 +5,11 @@ export JAVA_HOME=$(ls -d $TC/tools/jdk-*/ | head -1)
 export PATH=$JAVA_HOME/bin:$PATH
 BT=$TC/sdk/build-tools-34
 ANDROID_JAR=$TC/sdk/platforms/android-34/android.jar
-APP=$(cd "$(dirname "$0")/.." && pwd)/app
+ANDROID_DIR=$(cd "$(dirname "$0")/.." && pwd)
+APP=$ANDROID_DIR/app
 WORK=$TC/build
-VERSION_NAME=${VERSION_NAME:-3.6.14}
-VERSION_CODE=${VERSION_CODE:-30614}
+VERSION_NAME=${VERSION_NAME:-3.6.21}
+VERSION_CODE=${VERSION_CODE:-30621}
 rm -rf "$WORK"; mkdir -p "$WORK/res" "$WORK/gen"
 # resources + manifest link
 $BT/aapt2 compile --dir "$APP/src/main/res" -o "$WORK/res.zip"
@@ -25,9 +26,13 @@ $BT/aapt2 link -o "$WORK/unsigned.apk" -I "$ANDROID_JAR" \
   "$WORK/res.zip"
 # kotlin -> jar (with stdlib), then dex
 $TC/tools/kotlinc/bin/kotlinc \
+  "$WORK/gen/com/rcontrol/android/R.java" \
   "$APP/src/main/java/com/rcontrol/android/MainActivity.kt" \
+  "$APP/src/main/java/com/rcontrol/android/ShareActivity.kt" \
+  "$APP/src/main/java/com/rcontrol/android/RWidgetProvider.kt" \
   "$APP/src/main/java/com/rcontrol/android/UpdateLogic.kt" \
   "$APP/src/main/java/com/rcontrol/android/Updater.kt" \
+  "$APP/src/main/java/com/rcontrol/android/FileCleaner.kt" \
   "$APP/src/main/java/com/rcontrol/android/remote/RemoteCommon.kt" \
   "$APP/src/main/java/com/rcontrol/android/remote/RemoteActivity.kt" \
   "$APP/src/main/java/com/rcontrol/android/remote/AgentService.kt" \
@@ -44,7 +49,7 @@ if [ ! -f "$TC/debug.keystore" ]; then
     -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
     -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
 fi
-OUT=$(cd "$(dirname "$0")/.." && pwd)/R-Control-Android.apk
+OUT=$ANDROID_DIR/R-Control-Android.apk
 $BT/apksigner sign --ks "$TC/debug.keystore" --ks-pass pass:android --key-pass pass:android \
   --out "$OUT" "$WORK/aligned.apk"
 $BT/apksigner verify --print-certs "$OUT"

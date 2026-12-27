@@ -44,9 +44,9 @@ CAPABILITY_COMMANDS: Dict[str, List[str]] = {
     "screen": ["screen_start", "screen_stop", "screenshot"],
     "input": ["tap", "swipe", "long_press", "text", "key", "global"],
     "notifications": ["notif_list", "notif_reply", "notif_dismiss"],
-    "files": ["file_list", "file_get", "file_put"],
+    "files": ["file_list", "file_get", "file_put", "file_delete_installers"],
     "clipboard": ["clipboard_get", "clipboard_set"],
-    "device": ["device_info", "find_phone", "lock_phone", "ring_stop"],
+    "device": ["device_info", "find_phone", "lock_phone", "ring_stop", "app_list", "app_launch", "volume"],
 }
 COMMAND_CAPABILITY = {c: cap for cap, cmds in CAPABILITY_COMMANDS.items() for c in cmds}
 CAPABILITIES = list(CAPABILITY_COMMANDS.keys())

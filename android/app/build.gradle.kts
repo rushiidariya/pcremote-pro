@@ -9,7 +9,7 @@ plugins {
 // CI passes -PversionName / -PversionCode from the release tag; the defaults
 // below are the current release for local/manual builds. Bump the defaults
 // when a release is cut without CI.
-val appVersionName: String = (project.findProperty("versionName") as String?) ?: "3.6.14"
+val appVersionName: String = (project.findProperty("versionName") as String?) ?: "3.6.21"
 val appVersionCode: Int = (project.findProperty("versionCode") as String?)?.toIntOrNull()
     ?: run {
         val p = appVersionName.split(".").map { it.toIntOrNull() ?: 0 }

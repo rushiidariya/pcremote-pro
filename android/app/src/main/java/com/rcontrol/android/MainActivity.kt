@@ -48,6 +48,7 @@ class MainActivity : Activity() {
         // Quiet auto-update check on launch (GitHub Releases, like Windows):
         // only speaks up when a newer Android APK is actually attached.
         Updater.checkAndPrompt(this, manual = false)
+        Updater.startPeriodicCheck(this)
     }
 
     // ---------- login screen (programmatic, no extra dependencies) ----------
@@ -212,6 +213,17 @@ class MainActivity : Activity() {
                 startActivity(android.content.Intent(
                     this@MainActivity,
                     com.rcontrol.android.remote.RemoteActivity::class.java))
+            }
+        })
+        bar.addView(Button(this).apply {
+            text = "Clean"
+            setOnClickListener {
+                val r = FileCleaner.cleanWithConsent(this@MainActivity, 4712)
+                android.widget.Toast.makeText(this@MainActivity,
+                    "Installer file delete: ${r.optJSONArray("deleted")} " +
+                    "(${r.optLong("freed_bytes") / 1024} KB free)" +
+                    if (r.optBoolean("needs_consent")) " — Allow dabav bhai" else "",
+                    android.widget.Toast.LENGTH_LONG).show()
             }
         })
         bar.addView(Button(this).apply {
