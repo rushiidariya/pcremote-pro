@@ -85,3 +85,12 @@ notifications), taskbar, drag-to-share. It is the R workspace +
 continuity layer, not full Android-app DeX parity (that needs Samsung
 firmware/Android desktop APIs; iPhone cannot do it). See
 `docs/r-ecosystem.md`.
+
+**R Multi Control:** tell R `multi control` — Samsung Multi
+Control-style edge-crossing: arrange the phone beside the laptop
+screen in R DeX, push the cursor past that edge to control the
+Android phone (double-gated, Accessibility consent on phone, Esc /
+`multi control off` disconnects), clipboard + drag-drop continuity.
+iPhone gets R-workspace focus + continuity only (iOS limits). Our
+own implementation — no Samsung app/account, works on Windows 10.
+See `docs/r-ecosystem.md`.

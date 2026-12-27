@@ -374,6 +374,15 @@ async function rReply(text){
       return "Done bhai 💧 R Drop Share ON. Phone mathi Share tab ma file pasand kar, ahi accept nu puchhis.";
     } catch(e){ return "Na thayu bhai 😅"; }
   }
+  if (/multi ?control/.test(t) && /(off|bandh|stop)/.test(t)){
+    try { await apiJson("/api/desktop/phone/kill",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
+      return "Done bhai 🛑 R Multi Control bandh, badhu phone control OFF.";
+    } catch(e){ return "Na thayu bhai 😅"; }
+  }
+  if (/multi ?control/.test(t)){
+    window.open("/dex", "_blank");
+    return "R Multi Control kholi didhu bhai 🖱️ DeX ma phone ni baju pasand kar, cursor edge ni bahar dhakel etle control phone par, Esc etle pachhu. Phone par input permission joie.";
+  }
   if (/\b(dex|desktop mode|moto screen|big screen)\b/.test(t)){
     window.open("/dex", "_blank");
     return "R DeX kholi didhu bhai 🖥️ Moto screen par windowed panels — share, devices, media, photos badhu tya.";

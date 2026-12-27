@@ -46,6 +46,7 @@ Legend: ✅ built+verified on device · 🟡 built, device test pending ·
 | Phone control (laptop→phone) | ✅ viewer | ⛔ iOS limits → AirPlay mirror | 🟡 agent, default OFF | 🔜 | 🟡 approve (gated) | — |
 | Buds Live control status | 🟡 R-bar buds on/off | 🔜 | 🔜 | 🔜 | 🔜 | — |
 | Attendance / health reminders | ✅ reminders via Muse | ✅ | 🔜 | 🔜 | 🟡 attendance location in watch app | — |
+| R Multi Control (edge-crossing input) | 🟡 DeX panel + edge focus + keyboard/clipboard forwarding | ⛔ iOS no other-app control → R workspace + continuity | 🟡 Accessibility-gated input (existing phone control) | 🔜 synergy-style session | ⛔ → approve/status | 🔜 D-pad/keyboard forwarding |
 | R DeX desktop workspace | 🟡 `/dex` windowed panels | 🟡 via laptop/TV screen | 🟡 via laptop/TV; freeform where Android supports | 🔜 browser | ⛔ → tile/status | 🟡 leanback + `/dex` in browser |
 | Device battery/status | ✅ bootstrap/devices | 🔜 | 🟡 phone-control device info | 🟡 widget status | 🟡 tile status | 🔜 |
 
@@ -100,3 +101,31 @@ notification/media continuity layer. Where an Android device itself
 supports desktop/freeform mode, R Control can run windowed there;
 on TV the leanback R home is the equivalent. No full-DeX-parity
 claim. Device verification pending (laptop off, Flip 5 in Surat).
+
+## R Multi Control (Phase 4, Samsung Multi Control-style, ours)
+
+Samsung's Multi Control needs Windows 11 + Bluetooth 5.0+ + Galaxy
+One UI 5.1+ + Samsung account; Rushi's laptop is Windows 10 and main
+phone is iPhone, so we build our own cross-platform version and do
+not install Samsung's app.
+
+V1 built in R DeX (`/dex`, tell R `multi control`): arrange the
+phone left/right/top/bottom of the laptop screen, push the cursor
+past that edge and input focus switches to the phone session with a
+visible banner; Esc (or `multi control off` in the R bar, or the
+panel kill button) disconnects instantly. Keyboard follows focus —
+typing forwards to the Android phone through the existing
+double-gated phone-control `input` capability (default OFF, phone
+toggle + Android Accessibility consent required on the phone for
+tap/scroll/type in other apps; within-R-app control otherwise).
+Clipboard text sends via the gated `clipboard_set` command
+(opt-in capability, 4000-char cap); files/images cross via R Drop
+Share drag-drop. No typed content is stored; phone-control audit
+logs session/toggle/command types only, never clipboard text.
+
+Honest limits: iPhone cannot be cursor-controlled or typed into
+other apps (iOS restriction) — V1 there is R workspace focus +
+clipboard/file continuity. True synergy-style input sharing between
+two computers and TV D-pad forwarding are next phase. Device
+verification pending (laptop off, Flip 5 in Surat, Accessibility
+must be enabled by hand on the phone).
