@@ -329,6 +329,24 @@ class Harness:
         self.rin = RInputClient()
         self.screen = Screen()
         self.actions_done = 0
+        self._brain = None
+        # Pre-warm UIA COM in background: first intent otherwise pays
+        # ~2.5s cold-start; warm find is ~110ms.
+        threading.Thread(target=self._warm_brain, daemon=True).start()
+
+    def _warm_brain(self):
+        try:
+            self.brain.finder._ensure()
+            audit("local brain UIA warmed")
+        except Exception:
+            pass
+
+    @property
+    def brain(self):
+        if self._brain is None:
+            from r_local_brain import LocalBrain
+            self._brain = LocalBrain(self, RDIR)
+        return self._brain
 
     def _action_payload(self, a):
         kind = a.get("do")
@@ -448,6 +466,20 @@ class Harness:
                               int(req.get("width", 640)),
                               bool(req.get("binary")),
                               bool(req.get("tiles")))
+        if op == "intent":
+            # R local decision loop: one intent in, local see-decide-act.
+            # Read-only intents (find/windows) need no gate, like frame.
+            # Action intents go through the same default-OFF gate.
+            kind = req.get("intent", "")
+            if kind not in ("find", "windows"):
+                st = self.rin.status()
+                if not st.get("enabled"):
+                    return {"ok": False,
+                            "error": "R control OFF chhe. "
+                                     "Pehla \"R control on\" ke.",
+                            "status": st}
+            audit(f"intent {kind} target={str(req.get('target',''))[:60]}")
+            return self.brain.intent(req)
         return {"ok": False, "error": f"unknown op {op}"}
 
 
