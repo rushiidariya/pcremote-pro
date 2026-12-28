@@ -97,9 +97,14 @@ class RInputClient:
     def __init__(self):
         self.conn = None
         self.lock = threading.Lock()
+        self._tok = None
+        self._status_cache = (0.0, {"enabled": False})
 
     def _token(self):
-        return R_INPUT_TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if self._tok is None:
+            self._tok = R_INPUT_TOKEN_FILE.read_text(
+                encoding="utf-8").strip()
+        return self._tok
 
     def call(self, payload):
         with self.lock:
@@ -124,15 +129,24 @@ class RInputClient:
                         return {"ok": False, "error": f"r-input unreachable: {e}"}
         return {"ok": False, "error": "unreachable"}
 
-    def status(self):
+    def status(self, max_age=1.0):
+        now = time.time()
+        ts, cached = self._status_cache
+        if now - ts < max_age:
+            return cached
         with self.lock:
             try:
                 c = http.client.HTTPConnection("127.0.0.1", 8765, timeout=5)
                 c.request("GET", "/api/desktop/r-input/status")
                 r = c.getresponse()
-                return json.loads(r.read() or b"{}")
+                out = json.loads(r.read() or b"{}")
             except Exception as e:
-                return {"enabled": False, "error": str(e)}
+                out = {"enabled": False, "error": str(e)}
+        self._status_cache = (now, out)
+        return out
+
+    def invalidate_status(self):
+        self._status_cache = (0.0, {"enabled": False})
 
 
 class Screen:
@@ -147,8 +161,38 @@ class Screen:
         self._prev_small = None
         self.seq = 0
         self.lock = threading.Lock()
+        self._dx = None
+        self._dx_failed = False
+        self._last_img = None
+        self.capture_backend = "mss"
+
+    def _grab_dxgi(self):
+        """DXGI desktop duplication via dxcam: ~12ms vs mss ~73ms."""
+        if self._dx is None:
+            import dxcam
+            self._dx = dxcam.create(output_color="BGRA",
+                                    processor_backend="numpy")
+            self.capture_backend = "dxgi"
+        arr = self._dx.grab()
+        if arr is None:  # no new frame since last acquire
+            return self._last_img
+        img = self.Image.frombytes(
+            "RGB", (arr.shape[1], arr.shape[0]),
+            arr.tobytes(), "raw", "BGRX")
+        self._last_img = img
+        return img
 
     def _grab(self):
+        if not self._dx_failed:
+            try:
+                img = self._grab_dxgi()
+                if img is not None:
+                    return img
+            except Exception:
+                self._dx_failed = True
+                self._dx = None
+                self.capture_backend = "mss"
+                audit("dxgi capture failed, mss fallback")
         last = None
         for attempt in range(3):
             try:
@@ -170,7 +214,8 @@ class Screen:
         raise last
 
     def _small_gray(self, img):
-        return img.convert("L").resize((160, 90))
+        # reduce() is a fast box filter; full resize of 1920px was costly.
+        return img.reduce(6).convert("L").resize((160, 90))
 
     def _dirty_rects(self, small):
         """Changed blocks vs previous frame, in logical coords."""
@@ -202,27 +247,60 @@ class Screen:
                     run = None
         return rects
 
-    def frame(self, quality=50):
+    def frame(self, quality=40, width=640, binary=False, tiles=False):
         with self.lock:
             t0 = time.perf_counter()
             img = self._grab()
             small = self._small_gray(img)
             rects = self._dirty_rects(small)
-            logical = img.resize((1024, 576),
-                                   self.Image.Resampling.BILINEAR)
+            width = max(320, min(int(width), 1280))
+            height = round(width * LOGICAL_H / LOGICAL_W)
+            # reduce(2) first (1920->960 fast), then exact resize.
+            logical = img.reduce(2).resize(
+                (width, height), self.Image.Resampling.BILINEAR)
+            self.seq += 1
+            out = {
+                "ok": True, "seq": self.seq, "ts": time.time(),
+                "w": width, "h": height,
+                "logical_w": LOGICAL_W, "logical_h": LOGICAL_H,
+                "cursor": cursor_logical(), "fg": fg_title(),
+                "dirty": rects, "backend": self.capture_backend,
+            }
+            dirty_area = sum(r[2] * r[3] for r in rects)
+            if tiles and rects and dirty_area < 0.55 * LOGICAL_W * LOGICAL_H:
+                # Send only changed tiles (logical coords), JPEG each.
+                sx, sy = width / LOGICAL_W, height / LOGICAL_H
+                payload = b""
+                tile_meta = []
+                for (x, y, w, h) in rects:
+                    crop = logical.crop((int(x * sx), int(y * sy),
+                                         int((x + w) * sx),
+                                         int((y + h) * sy)))
+                    buf = io.BytesIO()
+                    crop.save(buf, format="JPEG", quality=quality)
+                    data = buf.getvalue()
+                    tile_meta.append({"x": x, "y": y, "w": w, "h": h,
+                                      "len": len(data)})
+                    payload += data
+                out["tiles"] = tile_meta
+                out["jpeg_bytes"] = len(payload)
+                out["capture_ms"] = round(
+                    (time.perf_counter() - t0) * 1000, 1)
+                if binary:
+                    out["_payload"] = payload
+                else:
+                    out["tiles_b64"] = base64.b64encode(payload).decode()
+                return out
             buf = io.BytesIO()
             logical.save(buf, format="JPEG", quality=quality)
             data = buf.getvalue()
-            self.seq += 1
-            return {
-                "ok": True, "seq": self.seq, "ts": time.time(),
-                "w": 1024, "h": 576, "logical_w": LOGICAL_W, "logical_h": LOGICAL_H,
-                "cursor": cursor_logical(), "fg": fg_title(),
-                "dirty": rects,
-                "capture_ms": round((time.perf_counter() - t0) * 1000, 1),
-                "jpeg_b64": base64.b64encode(data).decode(),
-                "jpeg_bytes": len(data),
-            }
+            out["jpeg_bytes"] = len(data)
+            out["capture_ms"] = round((time.perf_counter() - t0) * 1000, 1)
+            if binary:
+                out["_payload"] = data
+            else:
+                out["jpeg_b64"] = base64.b64encode(data).decode()
+            return out
 
     def wait_change(self, timeout_ms=5000, threshold=6.0):
         """Block until screen visibly changes; return elapsed + dirty."""
@@ -231,7 +309,7 @@ class Screen:
             base = list(self._small_gray(self._grab()).getdata())
         t0 = time.perf_counter()
         while time.perf_counter() < deadline:
-            time.sleep(0.016)
+            time.sleep(0.008)
             with self.lock:
                 small = self._small_gray(self._grab())
             cur = list(small.getdata())
@@ -282,7 +360,8 @@ class Harness:
                     "keys": [str(k).lower() for k in a["keys"]]}
         raise ValueError(f"unknown action {kind}")
 
-    def batch(self, actions, return_frame=False, quality=60):
+    def batch(self, actions, return_frame=False, quality=40,
+              width=640, binary=False, tiles=False):
         if len(actions) > MAX_BATCH:
             return {"ok": False, "error": f"batch > {MAX_BATCH}"}
         st = self.rin.status()
@@ -320,31 +399,44 @@ class Harness:
                "batch_ms": round((time.perf_counter() - t0) * 1000, 1),
                "cursor": cursor_logical(), "fg": fg_title()}
         if return_frame:
-            out["frame"] = self.screen.frame(quality)
+            fr = self.screen.frame(quality, width, binary, tiles)
+            if "_payload" in fr:
+                out["_payload"] = fr.pop("_payload")
+            out["frame"] = fr
         return out
 
     def handle(self, req):
         op = req.get("op")
+        if op == "pong":
+            # Minimal: measures true network floor, no status HTTP.
+            return {"ok": True, "pong": True, "ts": time.time()}
         if op == "ping":
-            return {"ok": True, "pong": True, "ts": time.time(),
-                    "cursor": cursor_logical(), "fg": fg_title(),
-                    "physical": list(physical_size()),
-                    "logical": [LOGICAL_W, LOGICAL_H],
-                    "r_input": self.rin.status(),
-                    "actions_done": self.actions_done}
+            out = {"ok": True, "pong": True, "ts": time.time(),
+                   "cursor": cursor_logical(), "fg": fg_title(),
+                   "physical": list(physical_size()),
+                   "logical": [LOGICAL_W, LOGICAL_H],
+                   "actions_done": self.actions_done}
+            if req.get("status"):
+                out["r_input"] = self.rin.status()
+            return out
         if op == "status":
-            return {"ok": True, "r_input": self.rin.status(),
+            return {"ok": True, "r_input": self.rin.status(max_age=0),
                     "cursor": cursor_logical(), "fg": fg_title()}
         if op == "enable":
             r = self.rin.call({"action": "enable"})
+            self.rin.invalidate_status()
             audit("enable via fast harness")
             return r
         if op == "disable":
             r = self.rin.call({"action": "disable"})
+            self.rin.invalidate_status()
             audit("disable via fast harness")
             return r
         if op == "frame":
-            return self.screen.frame(int(req.get("quality", 60)))
+            return self.screen.frame(int(req.get("quality", 40)),
+                                     int(req.get("width", 640)),
+                                     bool(req.get("binary")),
+                                     bool(req.get("tiles")))
         if op == "wait_change":
             return self.screen.wait_change(
                 int(req.get("timeout_ms", 5000)),
@@ -352,7 +444,10 @@ class Harness:
         if op == "batch":
             return self.batch(req.get("actions", []),
                               bool(req.get("return_frame")),
-                              int(req.get("quality", 60)))
+                              int(req.get("quality", 40)),
+                              int(req.get("width", 640)),
+                              bool(req.get("binary")),
+                              bool(req.get("tiles")))
         return {"ok": False, "error": f"unknown op {op}"}
 
 
@@ -365,9 +460,19 @@ def get_token():
     return token
 
 
+def send_resp(conn, resp):
+    payload = resp.pop("_payload", None)
+    if payload is not None:
+        resp["payload_len"] = len(payload)
+        conn.sendall((json.dumps(resp) + "\n").encode() + payload)
+    else:
+        conn.sendall((json.dumps(resp) + "\n").encode())
+
+
 def serve_one(conn, harness, token):
     try:
         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
         f = conn.makefile("rb")
         for line in f:
             if not line.strip():
@@ -375,12 +480,28 @@ def serve_one(conn, harness, token):
             try:
                 req = json.loads(line)
                 if not hmac.compare_digest(str(req.get("token", "")), token):
-                    resp = {"ok": False, "error": "bad token"}
-                else:
-                    resp = harness.handle(req)
+                    send_resp(conn, {"ok": False, "error": "bad token"})
+                    continue
+                if req.get("op") == "batch" and req.get("ack_first") \
+                        and req.get("return_frame"):
+                    # Ack the actions immediately; frame follows as a
+                    # second message so click latency is not frame-bound.
+                    ack = harness.batch(req.get("actions", []), False)
+                    ack["ack"] = True
+                    send_resp(conn, ack)
+                    fr = harness.screen.frame(
+                        int(req.get("quality", 40)),
+                        int(req.get("width", 640)),
+                        bool(req.get("binary")), bool(req.get("tiles")))
+                    fr["frame_msg"] = True
+                    send_resp(conn, fr)
+                    continue
+                send_resp(conn, harness.handle(req))
             except Exception as e:
-                resp = {"ok": False, "error": str(e)}
-            conn.sendall((json.dumps(resp) + "\n").encode())
+                try:
+                    send_resp(conn, {"ok": False, "error": str(e)})
+                except Exception:
+                    break
     except Exception:
         pass
     finally:
